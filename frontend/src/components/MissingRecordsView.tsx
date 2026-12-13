@@ -293,51 +293,54 @@ export function MissingRecordsView({
     <section aria-label="Missing Records Results" className="space-y-5 animate-fade-up">
       {/* Summary KPI Row */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Card>
+        <Card interactive>
           <CardContent className="py-4">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5E676E] dark:text-[#B4BDC3]">
               Total Records in File A
             </p>
-            <p className="mt-1 font-mono text-2xl font-bold text-zinc-950 dark:text-white">
+            <p className="mt-1 font-mono text-2xl font-bold text-[#171B1D] dark:text-[#F0EEE8]">
               {summary.total_file_a_records.toLocaleString()}
             </p>
-            <p className="mt-0.5 truncate text-[11px] text-zinc-500">{file1Name}</p>
+            <p className="mt-0.5 truncate text-[11px] text-[#5E676E] dark:text-[#B4BDC3]">{file1Name}</p>
           </CardContent>
         </Card>
 
-        <Card>
+        <Card interactive>
           <CardContent className="py-4">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5E676E] dark:text-[#B4BDC3]">
               Total Records in File B
             </p>
-            <p className="mt-1 font-mono text-2xl font-bold text-zinc-950 dark:text-white">
+            <p className="mt-1 font-mono text-2xl font-bold text-[#171B1D] dark:text-[#F0EEE8]">
               {summary.total_file_b_records.toLocaleString()}
             </p>
-            <p className="mt-0.5 truncate text-[11px] text-zinc-500">{file2Name}</p>
+            <p className="mt-0.5 truncate text-[11px] text-[#5E676E] dark:text-[#B4BDC3]">{file2Name}</p>
           </CardContent>
         </Card>
 
-        <Card>
+        <Card interactive>
           <CardContent className="py-4">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#60796A] dark:text-[#B8CBBE]">
               Found in Both Files
             </p>
-            <p className="mt-1 font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400">
+            <p className="mt-1 font-mono text-2xl font-bold text-[#171B1D] dark:text-[#F0EEE8]">
               {foundInBoth.toLocaleString()}
             </p>
-            <p className="mt-0.5 text-[11px] text-zinc-500">Matched cleanly</p>
+            <p className="mt-0.5 text-[11px] text-[#5E676E] dark:text-[#B4BDC3]">Matched cleanly</p>
           </CardContent>
         </Card>
 
-        <Card className="border-red-300/80 bg-red-50/40 dark:border-red-500/30 dark:bg-red-500/5">
+        <Card
+          interactive
+          className="border-[#C6AD83]/75 bg-[#FAF8F3] dark:border-[#C6AD83]/50 dark:bg-[#333A3E]/95"
+        >
           <CardContent className="py-4">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-red-700 dark:text-rose-400">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5B4B30] dark:text-[#DECAA5]">
               Missing from File B
             </p>
-            <p className="mt-1 font-mono text-2xl font-bold text-red-600 dark:text-rose-400">
+            <p className="mt-1 font-mono text-2xl font-bold text-[#171B1D] dark:text-[#F0EEE8]">
               {summary.missing_records.toLocaleString()}
             </p>
-            <p className="mt-0.5 text-[11px] text-red-700/80 dark:text-rose-300/80">
+            <p className="mt-0.5 text-[11px] text-[#5E676E] dark:text-[#DCE1E4]">
               Present in File A only
             </p>
           </CardContent>
@@ -408,7 +411,7 @@ export function MissingRecordsView({
           </div>
 
           {exportError && (
-            <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50/70 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+            <div className="flex items-center gap-2 rounded-xl border-2 border-[#303638] bg-[#F0EEE8] px-3.5 py-2.5 text-xs font-semibold text-[#171B1D] dark:border-[#D9DDE0] dark:bg-[#171B1D]/90 dark:text-[#F0EEE8]">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{exportError}</span>
             </div>
@@ -417,7 +420,7 @@ export function MissingRecordsView({
           {lastDeleted && (
             <div
               role="status"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300/80 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#A8BBAE] bg-[#E6ECE7]/75 px-4 py-2.5 text-xs text-[#171B1D] dark:border-[#A8BBAE]/45 dark:bg-[#60796A]/22 dark:text-[#F0EEE8]"
             >
               <span>
                 Deleted record <strong className="font-mono">{lastDeleted.keyDisplay}</strong>{' '}
@@ -439,7 +442,7 @@ export function MissingRecordsView({
           {lastDeletedCol && (
             <div
               role="status"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/80 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-[#C6AD83] bg-[#FAF8F3] px-4 py-2.5 text-xs text-[#171B1D] dark:border-[#C6AD83]/50 dark:bg-[#303638]/85 dark:text-[#F0EEE8]"
             >
               <span>
                 Deleted column <strong className="font-mono">{lastDeletedCol}</strong>{' '}
@@ -458,8 +461,8 @@ export function MissingRecordsView({
             </div>
           )}
 
-          <div className="flex flex-col justify-between gap-3 border-t border-zinc-100 pt-3 lg:flex-row lg:items-center dark:border-zinc-800/80">
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          <div className="flex flex-col justify-between gap-3 border-t border-[#D9DDE0]/80 pt-3 lg:flex-row lg:items-center dark:border-[#89939A]/25">
+            <p className="text-xs text-[#89939A]">
               <strong>SL No.</strong> numbers this report sequentially (1, 2, 3...) and updates automatically on delete, filter, or sort.{' '}
               <strong>File A Row No.</strong> preserves the exact original Excel row.
             </p>
@@ -475,7 +478,7 @@ export function MissingRecordsView({
                     aria-label="Select column to delete"
                     value={selectedDeleteCol}
                     onChange={(e) => setSelectedDeleteCol(e.target.value)}
-                    className="h-9 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 text-xs font-medium text-zinc-900 focus:border-red-500 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                    className="h-9 rounded-xl border border-[#D9DDE0] bg-[#FAF9F5] px-2.5 text-xs font-medium text-[#171B1D] focus:border-[#60796A] focus:bg-[#FFFFFF] focus:outline-none dark:border-[#89939A]/35 dark:bg-[#171B1D] dark:text-[#F0EEE8] dark:focus:border-[#A8BBAE]"
                   >
                     {orderedFileACols.map((col) => (
                       <option key={col} value={col}>
@@ -489,8 +492,8 @@ export function MissingRecordsView({
                     size="sm"
                     disabled={!selectedDeleteCol || mutatingCol !== null}
                     onClick={() => selectedDeleteCol && setConfirmDeleteCol(selectedDeleteCol)}
-                    icon={<Trash2 className="h-3.5 w-3.5 text-red-500" />}
-                    className="border-red-200 text-red-600 hover:bg-red-50 dark:border-red-500/30 dark:text-rose-400 dark:hover:bg-red-500/10"
+                    icon={<Trash2 className="h-3.5 w-3.5 text-[#89939A] dark:text-[#D9DDE0]" />}
+                    className="border-[#D9DDE0] text-[#303638] hover:border-[#89939A] hover:bg-[#FAF9F5] dark:border-[#89939A]/40 dark:text-[#D9DDE0] dark:hover:bg-[#303638]"
                   >
                     Delete Column
                   </Button>
@@ -498,7 +501,7 @@ export function MissingRecordsView({
               )}
 
               <div className="relative w-full sm:w-56">
-              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-[#89939A]" />
               <input
                 type="text"
                 value={searchQuery}
@@ -508,7 +511,7 @@ export function MissingRecordsView({
                 }}
                 placeholder="Filter missing records..."
                 aria-label="Filter missing records"
-                className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pr-8 pl-8 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-red-500 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                className="h-9 w-full rounded-xl border border-[#D9DDE0] bg-[#FAF9F5] pr-8 pl-8 text-xs text-[#171B1D] placeholder:text-[#89939A] focus:border-[#60796A] focus:bg-[#FFFFFF] focus:outline-none dark:border-[#89939A]/35 dark:bg-[#171B1D] dark:text-[#F0EEE8] dark:placeholder:text-[#89939A] dark:focus:border-[#A8BBAE]"
               />
               {searchQuery && (
                 <button
@@ -518,7 +521,7 @@ export function MissingRecordsView({
                     setPage(1);
                   }}
                   aria-label="Clear filter"
-                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-[#89939A] hover:text-[#171B1D] dark:hover:text-[#F0EEE8] cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -530,17 +533,17 @@ export function MissingRecordsView({
       </Card>
 
       {error && (
-        <div className="rounded-xl border border-red-300 bg-red-50/70 px-4 py-3 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+        <div className="rounded-xl border-2 border-[#303638] bg-[#F0EEE8] px-4 py-3 text-xs font-semibold text-[#171B1D] dark:border-[#D9DDE0] dark:bg-[#171B1D]/90 dark:text-[#F0EEE8]">
           {error}
         </div>
       )}
 
       {/* Missing Records Table preserving ALL original File A columns */}
-      <div className="relative overflow-hidden rounded-2xl border border-zinc-200/90 bg-white surface-elevated dark:border-zinc-800/90 dark:bg-[#0e1015]">
+      <div className="relative overflow-hidden rounded-2xl border border-[#D9DDE0] bg-[#FFFFFF]/96 backdrop-blur-md surface-elevated dark:border-[#D9DDE0]/24 dark:bg-[#2E3539]/94">
         {loading && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/70 backdrop-blur-[1px] dark:bg-zinc-950/70">
-            <div className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-700 shadow-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-red-500" />
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-[#F0EEE8]/75 backdrop-blur-[1px] dark:bg-[#171B1D]/75">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#D9DDE0] bg-[#FFFFFF] px-4 py-2 text-xs font-medium text-[#303638] shadow-sm dark:border-[#89939A]/35 dark:bg-[#303638] dark:text-[#F0EEE8]">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[#60796A] dark:text-[#A8BBAE]" />
               Loading missing records...
             </div>
           </div>
@@ -549,7 +552,7 @@ export function MissingRecordsView({
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-zinc-200 bg-zinc-50/90 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-400">
+              <tr className="border-b border-[#D9DDE0] bg-[#FAF9F5] text-[11px] font-semibold uppercase tracking-wider text-[#5E676E] dark:border-[#D9DDE0]/20 dark:bg-[#1E2326]/90 dark:text-[#B4BDC3]">
                 <th className="whitespace-nowrap px-4 py-3.5 text-right">SL No.</th>
                 <th className="whitespace-nowrap px-4 py-3.5 text-right">
                   <button
@@ -561,7 +564,7 @@ export function MissingRecordsView({
                     <ArrowUpDown
                       className={cn(
                         'h-3 w-3',
-                        sortBy === 'file_a_row' ? 'text-red-500' : 'opacity-50'
+                        sortBy === 'file_a_row' ? 'text-[#60796A] dark:text-[#A8BBAE]' : 'opacity-50'
                       )}
                     />
                   </button>
@@ -573,13 +576,13 @@ export function MissingRecordsView({
                       <button
                         type="button"
                         onClick={() => handleSort(col)}
-                        className="inline-flex items-center gap-1 uppercase hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                        className="inline-flex items-center gap-1 uppercase hover:text-[#171B1D] dark:hover:text-[#F0EEE8] cursor-pointer"
                       >
                         {col}
                         <ArrowUpDown
                           className={cn(
                             'h-3 w-3',
-                            sortBy === col ? 'text-red-500' : 'opacity-50'
+                            sortBy === col ? 'text-[#60796A] dark:text-[#A8BBAE]' : 'opacity-50'
                           )}
                         />
                       </button>
@@ -588,7 +591,7 @@ export function MissingRecordsView({
                         onClick={() => setConfirmDeleteCol(col)}
                         aria-label={`Delete column ${col}`}
                         title={`Delete column ${col}`}
-                        className="rounded p-0.5 text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-rose-400 cursor-pointer"
+                        className="rounded p-0.5 text-[#89939A] transition-colors hover:bg-[#FAF8F3] hover:text-[#171B1D] dark:hover:bg-[#303638] dark:hover:text-[#C6AD83] cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" />
                       </button>
@@ -599,12 +602,12 @@ export function MissingRecordsView({
                 <th className="whitespace-nowrap px-4 py-3.5 text-right">Action</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+            <tbody className="divide-y divide-[#D9DDE0]/70 dark:divide-[#89939A]/22">
               {items.length === 0 ? (
                 <tr>
                   <td
                     colSpan={orderedFileACols.length + 3}
-                    className="px-4 py-12 text-center text-xs text-zinc-500 dark:text-zinc-400"
+                    className="px-4 py-12 text-center text-xs text-[#89939A]"
                   >
                     {loading
                       ? 'Loading...'
@@ -619,12 +622,12 @@ export function MissingRecordsView({
                   return (
                     <tr
                       key={rec.result_id}
-                      className="transition-colors hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50"
+                      className="transition-colors hover:bg-[#E6ECE7]/45 dark:hover:bg-[#60796A]/12"
                     >
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-zinc-700 dark:text-zinc-300">
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums font-semibold text-[#5E676E] dark:text-[#B4BDC3]">
                         {slNo}
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-red-600 dark:text-rose-400">
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums font-semibold text-[#60796A] dark:text-[#A8BBAE]">
                         {rec.file_a_row ?? '—'}
                       </td>
 
@@ -634,8 +637,8 @@ export function MissingRecordsView({
                           className={cn(
                             'whitespace-nowrap px-4 py-3 text-xs',
                             cIdx === 0
-                              ? 'font-mono font-semibold text-zinc-950 dark:text-white'
-                              : 'text-zinc-700 dark:text-zinc-300'
+                              ? 'font-mono font-semibold text-[#171B1D] dark:text-[#F0EEE8]'
+                              : 'text-[#303638] dark:text-[#D9DDE0]'
                           )}
                         >
                           {orig[col] !== undefined && orig[col] !== ''
@@ -651,8 +654,8 @@ export function MissingRecordsView({
                           size="sm"
                           disabled={mutatingRowId === rec.result_id}
                           onClick={() => setConfirmDeleteRec(rec)}
-                          icon={<Trash2 className="h-3.5 w-3.5 text-red-500" />}
-                          className="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-rose-400 dark:hover:bg-red-500/10"
+                          icon={<Trash2 className="h-3.5 w-3.5 text-[#89939A] dark:text-[#C6AD83]" />}
+                          className="text-[#303638] hover:bg-[#FAF8F3] hover:text-[#171B1D] dark:text-[#D9DDE0] dark:hover:bg-[#303638] dark:hover:text-[#F0EEE8]"
                         >
                           Delete Row
                         </Button>
@@ -701,29 +704,29 @@ export function MissingRecordsView({
       {/* Confirmation Dialog */}
       {confirmDeleteRec && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#171B1D]/70 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-row-title"
         >
-          <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-[#0e1015]">
+          <div className="w-full max-w-lg rounded-2xl border border-[#D9DDE0] bg-[#FFFFFF] p-6 shadow-2xl dark:border-[#89939A]/35 dark:bg-[#262B2D]">
             <h3
               id="delete-row-title"
-              className="font-display text-base font-bold text-zinc-950 dark:text-white"
+              className="font-display text-base font-bold text-[#171B1D] dark:text-[#F0EEE8]"
             >
               Delete Complete Record
             </h3>
             <p className="mt-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
               Are you sure you want to delete the complete record{' '}
-              <span className="font-mono text-red-600 dark:text-rose-400">
+              <span className="font-mono font-semibold text-[#60796A] dark:text-[#A8BBAE]">
                 {confirmDeleteRec.original_key_display || '(Blank)'}
               </span>
               ?
             </p>
-            <div className="mt-3 rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-950/70">
-              <p className="mb-1.5 font-semibold text-zinc-700 dark:text-zinc-300">
+            <div className="mt-3 rounded-xl border border-[#D9DDE0] bg-[#FAF9F5] p-3 text-xs dark:border-[#89939A]/35 dark:bg-[#171B1D]/82">
+              <p className="mb-1.5 font-semibold text-[#303638] dark:text-[#D9DDE0]">
                 File A Row No.:{' '}
-                <span className="font-mono text-red-600 dark:text-rose-400">
+                <span className="font-mono text-[#60796A] dark:text-[#A8BBAE]">
                   {confirmDeleteRec.file_a_row ?? '—'}
                 </span>
               </p>
@@ -767,21 +770,21 @@ export function MissingRecordsView({
       {/* Column Deletion Confirmation Dialog */}
       {confirmDeleteCol && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#171B1D]/70 p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-col-title"
         >
-          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-[#0e1015]">
+          <div className="w-full max-w-md rounded-2xl border border-[#D9DDE0] bg-[#FFFFFF] p-6 shadow-2xl dark:border-[#89939A]/35 dark:bg-[#262B2D]">
             <h3
               id="delete-col-title"
-              className="font-display text-base font-bold text-zinc-950 dark:text-white"
+              className="font-display text-base font-bold text-[#171B1D] dark:text-[#F0EEE8]"
             >
               Delete Column
             </h3>
             <p className="mt-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
               Are you sure you want to delete the complete column{' '}
-              <span className="font-mono text-red-600 dark:text-rose-400">
+              <span className="font-mono font-semibold text-[#60796A] dark:text-[#A8BBAE]">
                 {confirmDeleteCol}
               </span>
               ?

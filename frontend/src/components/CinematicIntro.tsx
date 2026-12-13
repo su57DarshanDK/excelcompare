@@ -93,21 +93,21 @@ export function CinematicIntro({ onComplete }: CinematicIntroProps) {
       role="region"
       aria-label="ExcelCompare launch intro"
       className={cn(
-        'fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden bg-[#060608] px-6 text-white transition-all duration-700 ease-out select-none',
+        'fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-hidden bg-[#171B1D] px-6 text-[#F0EEE8] transition-all duration-700 ease-out select-none',
         exiting ? 'pointer-events-none scale-[1.015] opacity-0' : 'opacity-100'
       )}
     >
-      {/* STEP 1: Ambient Crimson Glow + Subtle Particles */}
+      {/* STEP 1: Obsidian + Warm Sage & Champagne Ambient Lighting */}
       <div
         aria-hidden="true"
         className="animate-intro-ambient pointer-events-none absolute inset-0"
       >
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_44%,rgba(220,38,38,0.20),rgba(190,18,60,0.08)_34%,rgba(6,6,8,0.96)_72%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_44%,rgba(168,187,174,0.16),rgba(198,173,131,0.06)_36%,rgba(23,27,29,0.97)_74%)]" />
         <div
           className="absolute inset-0 opacity-[0.06]"
           style={{
             backgroundImage:
-              'linear-gradient(to right, rgba(255,255,255,0.4) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.4) 1px, transparent 1px)',
+              'linear-gradient(to right, rgba(217,221,224,0.35) 1px, transparent 1px), linear-gradient(to bottom, rgba(217,221,224,0.35) 1px, transparent 1px)',
             backgroundSize: '44px 28px',
           }}
         />
@@ -118,7 +118,7 @@ export function CinematicIntro({ onComplete }: CinematicIntroProps) {
       <button
         type="button"
         onClick={handleSkip}
-        className="animate-intro-ambient absolute top-5 right-5 z-20 inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-medium text-zinc-300 backdrop-blur-md transition-colors hover:border-red-500/40 hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 sm:top-7 sm:right-7 cursor-pointer"
+        className="animate-intro-ambient absolute top-5 right-5 z-20 inline-flex items-center gap-1.5 rounded-full border border-[#89939A]/45 bg-[#303638]/75 px-3.5 py-1.5 text-xs font-medium text-[#D9DDE0] backdrop-blur-md transition-colors hover:border-[#A8BBAE] hover:bg-[#303638] hover:text-[#F0EEE8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#A8BBAE] sm:top-7 sm:right-7 cursor-pointer"
       >
         <span>Skip Intro</span>
         <ArrowRight className="h-3 w-3" />
@@ -126,38 +126,38 @@ export function CinematicIntro({ onComplete }: CinematicIntroProps) {
 
       {/* Center Stage */}
       <div className="relative z-10 flex w-full max-w-2xl flex-col items-center text-center">
-        {/* STEP 2: Brand Reveal with Light Sweep */}
+        {/* STEP 2: Pearl & Sage Brand Reveal with Warm Champagne/Pearl Light Sweep */}
         <div className="animate-intro-logo flex flex-col items-center gap-4 sm:flex-row sm:gap-5">
-          <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-red-500/30 bg-zinc-950/80 shadow-[0_0_40px_-8px_rgba(220,38,38,0.6)]">
+          <div className="relative flex h-16 w-16 items-center justify-center rounded-2xl border border-[#C6AD83]/45 bg-[#303638]/90 shadow-[0_0_40px_-8px_rgba(168,187,174,0.34)]">
             <BrandMark className="h-11 w-11" />
           </div>
 
           <div className="relative overflow-hidden py-1">
-            <h1 className="font-display text-4xl font-extrabold tracking-tight text-white sm:text-5xl">
+            <h1 className="font-display text-4xl font-extrabold tracking-tight text-[#F0EEE8] sm:text-5xl">
               EXCEL
-              <span className="bg-gradient-to-r from-red-500 via-rose-400 to-red-500 bg-clip-text text-transparent">
+              <span className="bg-gradient-to-r from-[#D9DDE0] via-[#A8BBAE] to-[#F0EEE8] bg-clip-text text-transparent">
                 COMPARE
               </span>
             </h1>
             <div
               aria-hidden="true"
-              className="animate-intro-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-red-400/35 to-transparent blur-[2px]"
+              className="animate-intro-sweep pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-[#F0EEE8]/45 to-transparent blur-[2px]"
             />
           </div>
         </div>
 
         {/* STEP 3: Tagline */}
-        <p className="animate-intro-tagline mt-5 font-mono text-xs font-semibold tracking-[0.24em] text-zinc-300 uppercase sm:text-sm">
+        <p className="animate-intro-tagline mt-5 font-mono text-xs font-semibold tracking-[0.24em] text-[#89939A] uppercase sm:text-sm">
           COMPARE SMARTER.{' '}
-          <span className="text-rose-400">FIND WHAT&apos;S MISSING.</span>
+          <span className="text-[#A8BBAE]">FIND WHAT&apos;S MISSING.</span>
         </p>
 
-        {/* STEP 4: Thin Animated Red Progress Line */}
+        {/* STEP 4: Thin Animated Sage & Champagne Progress Line */}
         <div
           aria-hidden="true"
-          className="mt-8 h-[2px] w-56 overflow-hidden rounded-full bg-zinc-800/90 sm:w-72"
+          className="mt-8 h-[2px] w-56 overflow-hidden rounded-full bg-[#303638] sm:w-72"
         >
-          <div className="animate-intro-progress h-full w-full rounded-full bg-gradient-to-r from-red-600 via-rose-400 to-red-500 shadow-[0_0_12px_rgba(244,63,94,0.85)]" />
+          <div className="animate-intro-progress h-full w-full rounded-full bg-gradient-to-r from-[#60796A] via-[#A8BBAE] to-[#C6AD83] shadow-[0_0_12px_rgba(168,187,174,0.45)]" />
         </div>
       </div>
     </div>

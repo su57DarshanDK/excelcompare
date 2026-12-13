@@ -82,9 +82,9 @@ export function PrintReportPage() {
 
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-white text-zinc-900">
+      <div className="flex min-h-screen items-center justify-center bg-[#F0EEE8] text-[#171B1D]">
         <div className="inline-flex items-center gap-2 text-sm font-medium">
-          <Loader2 className="h-4 w-4 animate-spin text-red-600" />
+          <Loader2 className="h-4 w-4 animate-spin text-[#60796A]" />
           Preparing Missing Records print report...
         </div>
       </div>
@@ -94,7 +94,7 @@ export function PrintReportPage() {
   if (error || !report) {
     return (
       <div className="mx-auto max-w-2xl p-8 text-sm">
-        <p className="font-semibold text-red-600">{error || 'Report unavailable.'}</p>
+        <p className="font-semibold text-[#171B1D]">{error || 'Report unavailable.'}</p>
         <Button
           variant="outline"
           className="mt-4 no-print"
@@ -175,14 +175,14 @@ export function PrintReportPage() {
               </p>
             </div>
             <div>
-              <span className="text-zinc-500">Found in Both Files</span>
-              <p className="font-mono text-base font-bold text-emerald-700">
+              <span className="text-[#89939A]">Found in Both Files</span>
+              <p className="font-mono text-base font-bold text-[#60796A]">
                 {foundInBoth.toLocaleString()}
               </p>
             </div>
             <div>
-              <span className="text-zinc-500">Missing from File B</span>
-              <p className="font-mono text-base font-bold text-red-700">
+              <span className="text-[#89939A]">Missing from File B</span>
+              <p className="font-mono text-base font-bold text-[#171B1D]">
                 {report.records.length.toLocaleString()}
               </p>
             </div>
@@ -190,7 +190,7 @@ export function PrintReportPage() {
         </section>
 
         <section>
-          <h2 className="mb-2 font-display text-sm font-bold uppercase tracking-wider text-red-700">
+          <h2 className="mb-2 font-display text-sm font-bold uppercase tracking-wider text-[#303638]">
             Missing Records ({report.records.length.toLocaleString()})
           </h2>
           {report.records.length === 0 ? (

@@ -1,21 +1,39 @@
 import type { ReactNode } from 'react';
 import { cn } from '../../utils/cn';
 
-type BadgeTone = 'neutral' | 'crimson' | 'emerald' | 'amber' | 'rose' | 'sky';
+type BadgeTone =
+  | 'neutral'
+  | 'sage'
+  | 'champagne'
+  | 'platinum'
+  | 'graphite'
+  | 'crimson'
+  | 'emerald'
+  | 'amber'
+  | 'rose'
+  | 'sky';
 
 const toneClasses: Record<BadgeTone, string> = {
   neutral:
-    'bg-zinc-100 text-zinc-700 ring-zinc-200/80 dark:bg-zinc-800/80 dark:text-zinc-300 dark:ring-zinc-700/80',
+    'bg-[#F0EEE8] text-[#303638] ring-[#D9DDE0] dark:bg-[#303638]/85 dark:text-[#D9DDE0] dark:ring-[#89939A]/35',
+  sage:
+    'bg-[#E6ECE7] text-[#35463C] ring-[#A8BBAE] dark:bg-[#60796A]/22 dark:text-[#A8BBAE] dark:ring-[#A8BBAE]/40',
+  champagne:
+    'bg-[#F5EFE4] text-[#5B4B30] ring-[#C6AD83]/70 dark:bg-[#C6AD83]/14 dark:text-[#E2D2B5] dark:ring-[#C6AD83]/35',
+  platinum:
+    'bg-[#E6ECE7] text-[#35463C] ring-[#A8BBAE] dark:bg-[#60796A]/22 dark:text-[#A8BBAE] dark:ring-[#A8BBAE]/40',
+  graphite:
+    'bg-[#303638] text-[#F0EEE8] ring-[#89939A]/40 dark:bg-[#F0EEE8] dark:text-[#171B1D] dark:ring-[#D9DDE0]',
   crimson:
-    'bg-red-50 text-red-700 ring-red-200 dark:bg-red-500/12 dark:text-rose-300 dark:ring-red-500/25',
+    'bg-[#E6ECE7] text-[#35463C] ring-[#A8BBAE] dark:bg-[#60796A]/22 dark:text-[#A8BBAE] dark:ring-[#A8BBAE]/40',
   emerald:
-    'bg-emerald-50 text-emerald-700 ring-emerald-200 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-500/20',
+    'bg-[#E6ECE7] text-[#35463C] ring-[#60796A]/45 dark:bg-[#60796A]/25 dark:text-[#A8BBAE] dark:ring-[#A8BBAE]/45',
   amber:
-    'bg-amber-50 text-amber-700 ring-amber-200 dark:bg-amber-500/10 dark:text-amber-300 dark:ring-amber-500/20',
+    'bg-[#F5EFE4] text-[#5B4B30] ring-[#C6AD83]/80 dark:bg-[#C6AD83]/14 dark:text-[#E2D2B5] dark:ring-[#C6AD83]/35',
   rose:
-    'bg-rose-50 text-rose-700 ring-rose-200 dark:bg-rose-500/10 dark:text-rose-300 dark:ring-rose-500/20',
+    'bg-[#303638] text-[#F0EEE8] ring-[#89939A] dark:bg-[#F0EEE8]/15 dark:text-[#F0EEE8] dark:ring-[#D9DDE0]/45',
   sky:
-    'bg-sky-50 text-sky-700 ring-sky-200 dark:bg-sky-500/10 dark:text-sky-300 dark:ring-sky-500/20',
+    'bg-[#F0EEE8] text-[#303638] ring-[#89939A]/45 dark:bg-[#303638]/80 dark:text-[#D9DDE0] dark:ring-[#89939A]/40',
 };
 
 export function Badge({

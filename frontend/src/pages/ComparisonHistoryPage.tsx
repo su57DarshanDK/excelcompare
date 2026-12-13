@@ -40,7 +40,7 @@ export function ComparisonHistoryPage() {
       <Card>
         <CardHeader>
           <div className="flex items-center gap-2">
-            <History className="h-4 w-4 text-red-500" />
+            <History className="h-4 w-4 text-[#60796A] dark:text-[#A8BBAE]" />
             <div>
               <CardTitle>Comparison History</CardTitle>
               <CardDescription>
@@ -56,44 +56,44 @@ export function ComparisonHistoryPage() {
         </CardHeader>
         <CardContent>
           {loading ? (
-            <div className="flex items-center gap-2 py-8 text-xs text-zinc-500">
-              <Loader2 className="h-4 w-4 animate-spin text-red-500" />
+            <div className="flex items-center gap-2 py-8 text-xs text-[#5E676E] dark:text-[#B4BDC3]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#60796A] dark:text-[#A8BBAE]" />
               Loading comparison history...
             </div>
           ) : error ? (
-            <p className="py-6 text-xs font-medium text-red-600">{error}</p>
+            <p className="py-6 text-xs font-semibold text-[#171B1D] dark:text-[#F0EEE8]">{error}</p>
           ) : items.length === 0 ? (
-            <div className="py-10 text-center text-xs text-zinc-500">
+            <div className="py-10 text-center text-xs text-[#5E676E] dark:text-[#B4BDC3]">
               No comparisons recorded yet. Compare File A and File B to see history here.
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full border-collapse text-left text-xs">
                 <thead>
-                  <tr className="border-b border-zinc-200 bg-zinc-50/90 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-400">
+                  <tr className="border-b border-[#D9DDE0] bg-[#FAF9F5] text-[11px] font-semibold uppercase tracking-wider text-[#5E676E] dark:border-[#D9DDE0]/20 dark:bg-[#1E2326]/85 dark:text-[#B4BDC3]">
                     <th className="px-4 py-3">Date &amp; Time</th>
                     <th className="px-4 py-3">File A Filename</th>
                     <th className="px-4 py-3">File B Filename</th>
                     <th className="px-4 py-3 text-right">Missing Records</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+                <tbody className="divide-y divide-[#D9DDE0]/70 dark:divide-[#D9DDE0]/14">
                   {items.map((item) => (
                     <tr
                       key={item.comparison_id}
-                      className="hover:bg-zinc-50/70 dark:hover:bg-zinc-900/50"
+                      className="transition-colors hover:bg-[#E6ECE7]/45 dark:hover:bg-[#60796A]/14"
                     >
-                      <td className="whitespace-nowrap px-4 py-3 font-mono text-zinc-600 dark:text-zinc-300">
+                      <td className="whitespace-nowrap px-4 py-3 font-mono text-[#5E676E] dark:text-[#D9DDE0]">
                         {formatUtcTimestamp(item.compared_at)}
                       </td>
-                      <td className="px-4 py-3 font-medium text-zinc-950 dark:text-zinc-100">
+                      <td className="px-4 py-3 font-medium text-[#171B1D] dark:text-[#F0EEE8]">
                         {item.file_a_filename}
                       </td>
-                      <td className="px-4 py-3 text-zinc-700 dark:text-zinc-300">
+                      <td className="px-4 py-3 text-[#303638] dark:text-[#D9DDE0]">
                         {item.file_b_filename}
                       </td>
                       <td className="px-4 py-3 text-right">
-                        <Badge tone="crimson" className="font-mono">
+                        <Badge tone="sage" className="font-mono">
                           {item.missing_records_count.toLocaleString()} missing
                         </Badge>
                       </td>

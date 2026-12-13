@@ -272,13 +272,13 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
       {/* Header */}
       <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
-          <h1 className="font-display text-2xl font-extrabold tracking-tight text-zinc-950 sm:text-3xl dark:text-white">
+          <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#171B1D] sm:text-3xl dark:text-[#F0EEE8]">
             Find Records{' '}
-            <span className="bg-gradient-to-r from-red-600 via-rose-500 to-red-500 bg-clip-text text-transparent">
+            <span className="bg-gradient-to-r from-[#4E6457] via-[#60796A] to-[#7B9786] bg-clip-text text-transparent dark:from-[#D9DDE0] dark:via-[#A8BBAE] dark:to-[#60796A]">
               Missing From File B
             </span>
           </h1>
-          <p className="mt-1 text-xs text-zinc-600 sm:text-sm dark:text-zinc-400">
+          <p className="mt-1 text-xs text-[#5E676E] sm:text-sm dark:text-[#B4BDC3]">
             One-way comparison: File A is checked against File B, listing only records present in File A that are absent in File B.
           </p>
         </div>
@@ -332,12 +332,12 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
           </div>
 
           {needsIdPrompt && (
-            <div className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50/80 p-4 text-xs sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/35 dark:bg-amber-500/10">
+            <div className="flex flex-col gap-3 rounded-xl border border-dashed border-[#C6AD83] bg-[#FAF8F3] p-4 text-xs sm:flex-row sm:items-center sm:justify-between dark:border-[#C6AD83]/50 dark:bg-[#171B1D]/82">
               <div className="space-y-1">
-                <p className="font-semibold text-amber-950 dark:text-amber-200">
+                <p className="font-semibold text-[#171B1D] dark:text-[#F0EEE8]">
                   Select Matching Column
                 </p>
-                <p className="text-amber-800 dark:text-amber-300">
+                <p className="text-[#303638] dark:text-[#E2D2B5]">
                   {needsIdPrompt}
                 </p>
               </div>
@@ -351,7 +351,7 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
                     id="matching-column-select"
                     value={selectedIdColumn}
                     onChange={(e) => setSelectedIdColumn(e.target.value)}
-                    className="h-9 rounded-xl border border-amber-300 bg-white px-3 text-xs font-medium text-zinc-900 focus:border-red-500 focus:outline-none dark:border-amber-500/40 dark:bg-zinc-900 dark:text-zinc-100"
+                    className="h-9 rounded-xl border border-[#C6AD83]/70 bg-[#FFFFFF] px-3 text-xs font-medium text-[#171B1D] focus:border-[#60796A] focus:outline-none dark:border-[#C6AD83]/45 dark:bg-[#303638] dark:text-[#F0EEE8] dark:focus:border-[#A8BBAE]"
                   >
                     {candidates.map((c) => (
                       <option key={c.column_name} value={c.column_name}>
@@ -368,14 +368,14 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
           )}
 
           {compareError && (
-            <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50/80 px-4 py-3 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+            <div className="flex items-center gap-2 rounded-xl border-2 border-[#303638] bg-[#F0EEE8] px-4 py-3 text-xs font-semibold text-[#171B1D] dark:border-[#D9DDE0] dark:bg-[#171B1D]/90 dark:text-[#F0EEE8]">
               <AlertCircle className="h-4 w-4 shrink-0" />
               <span>{compareError}</span>
             </div>
           )}
 
-          <div className="flex flex-col items-center justify-between gap-3 border-t border-zinc-100 pt-4 sm:flex-row dark:border-zinc-800/80">
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+          <div className="flex flex-col items-center justify-between gap-3 border-t border-[#D9DDE0]/80 pt-4 sm:flex-row dark:border-[#D9DDE0]/18">
+            <p className="text-xs text-[#5E676E] dark:text-[#B4BDC3]">
               {bothReady
                 ? 'Both workbooks ready. Click COMPARE to list File A records missing from File B.'
                 : 'Upload File A (Master) and File B (Secondary) to compare.'}

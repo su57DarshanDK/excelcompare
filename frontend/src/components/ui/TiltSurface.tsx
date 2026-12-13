@@ -23,7 +23,7 @@ export function TiltSurface({
   className,
   maxTiltDeg = 5.5,
   liftPx = 4,
-  glowColor = 'rgba(244, 63, 94, 0.14)',
+  glowColor = 'rgba(168, 187, 174, 0.14)',
   disabled = false,
 }: TiltSurfaceProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);

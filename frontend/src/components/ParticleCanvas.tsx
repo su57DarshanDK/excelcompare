@@ -20,7 +20,7 @@ interface DepthParticle {
   baseVy: number;
   radius: number;
   alpha: number;
-  isCrimson: boolean;
+  isPlatinum: boolean;
 }
 
 interface ActiveCell {
@@ -162,7 +162,7 @@ export function ParticleCanvas({
           baseVy,
           radius: 0.75 + z * (variant === 'hero' ? 1.85 : 1.3),
           alpha: 0.12 + z * (variant === 'hero' ? 0.52 : 0.32),
-          isCrimson: idx % 3 === 0,
+          isPlatinum: idx % 3 === 0,
         };
       });
 
@@ -222,15 +222,15 @@ export function ParticleCanvas({
       ctx.stroke();
 
       // Subtle highlighted spreadsheet cells drifting in background
-      const crimsonCellRgb = isDark ? '244, 63, 94' : '220, 38, 38';
+      const sageCellRgb = isDark ? '168, 187, 174' : '96, 121, 106';
       for (const cell of activeCells) {
         const pulse = 0.5 + 0.5 * Math.sin(frameTime * 0.018 + cell.phase);
         const cx = cell.col * colW + offsetX;
         const cy = cell.row * rowH + offsetY;
         if (cx < width && cy < height) {
-          ctx.fillStyle = `rgba(${crimsonCellRgb}, ${(0.012 + pulse * 0.025).toFixed(3)})`;
+          ctx.fillStyle = `rgba(${sageCellRgb}, ${(0.012 + pulse * 0.025).toFixed(3)})`;
           ctx.fillRect(cx + 1, cy + 1, colW - 2, rowH - 2);
-          ctx.strokeStyle = `rgba(${crimsonCellRgb}, ${(0.04 + pulse * 0.06).toFixed(3)})`;
+          ctx.strokeStyle = `rgba(${sageCellRgb}, ${(0.04 + pulse * 0.06).toFixed(3)})`;
           ctx.strokeRect(cx + 0.5, cy + 0.5, colW - 1, rowH - 1);
         }
       }
@@ -260,9 +260,10 @@ export function ParticleCanvas({
 
     const drawVolumetricLighting = (isDark: boolean) => {
       const glowAlpha = isDark ? profile.glowAlphaDark : profile.glowAlphaLight;
-      const crimsonRgb = isDark ? '225, 29, 72' : '220, 38, 38';
+      const sageRgb = isDark ? '168, 187, 174' : '96, 121, 106';
+      const champagneRgb = isDark ? '198, 173, 131' : '146, 122, 82';
 
-      // Static volumetric upper-center crimson haze
+      // Static volumetric upper-center sage haze
       const ambientX = width * 0.5 + pointer.smoothNormX * 28;
       const ambientY = height * 0.34 + pointer.smoothNormY * 18;
       const ambientGrad = ctx.createRadialGradient(
@@ -273,9 +274,9 @@ export function ParticleCanvas({
         ambientY,
         Math.max(width, height) * 0.48
       );
-      ambientGrad.addColorStop(0, `rgba(${crimsonRgb}, ${glowAlpha})`);
-      ambientGrad.addColorStop(0.5, `rgba(${crimsonRgb}, ${(glowAlpha * 0.38).toFixed(4)})`);
-      ambientGrad.addColorStop(1, `rgba(${crimsonRgb}, 0)`);
+      ambientGrad.addColorStop(0, `rgba(${sageRgb}, ${glowAlpha})`);
+      ambientGrad.addColorStop(0.5, `rgba(${champagneRgb}, ${(glowAlpha * 0.34).toFixed(4)})`);
+      ambientGrad.addColorStop(1, `rgba(${sageRgb}, 0)`);
       ctx.fillStyle = ambientGrad;
       ctx.fillRect(0, 0, width, height);
 
@@ -290,8 +291,8 @@ export function ParticleCanvas({
           pointer.smoothPy,
           spotRadius
         );
-        spotGrad.addColorStop(0, `rgba(${crimsonRgb}, ${(glowAlpha * 0.85).toFixed(4)})`);
-        spotGrad.addColorStop(1, `rgba(${crimsonRgb}, 0)`);
+        spotGrad.addColorStop(0, `rgba(${sageRgb}, ${(glowAlpha * 0.85).toFixed(4)})`);
+        spotGrad.addColorStop(1, `rgba(${sageRgb}, 0)`);
         ctx.fillStyle = spotGrad;
         ctx.fillRect(0, 0, width, height);
       }
@@ -317,8 +318,8 @@ export function ParticleCanvas({
       drawSpreadsheetGrid(isDark);
       drawVolumetricLighting(isDark);
 
-      const neutralRgb = isDark ? '228, 228, 231' : '63, 63, 70';
-      const crimsonRgb = isDark ? '244, 63, 94' : '220, 38, 38';
+      const neutralRgb = isDark ? '217, 221, 224' : '137, 147, 154';
+      const sageHighlightRgb = isDark ? '168, 187, 174' : '96, 121, 106';
 
       const projected: Array<{ sx: number; sy: number; p: DepthParticle; proximity: number }> = [];
 
@@ -384,11 +385,11 @@ export function ParticleCanvas({
                 (1 - dist / profile.linkDistance) *
                 (0.065 + avgProx * 0.18) *
                 depthFade;
-              const useRed = avgProx > 0.18 || (a.p.isCrimson && b.p.isCrimson);
+              const useHighlight = avgProx > 0.18 || (a.p.isPlatinum && b.p.isPlatinum);
               ctx.beginPath();
               ctx.moveTo(a.sx, a.sy);
               ctx.lineTo(b.sx, b.sy);
-              ctx.strokeStyle = `rgba(${useRed ? crimsonRgb : neutralRgb}, ${alpha.toFixed(3)})`;
+              ctx.strokeStyle = `rgba(${useHighlight ? sageHighlightRgb : neutralRgb}, ${alpha.toFixed(3)})`;
               ctx.lineWidth = 0.65;
               ctx.stroke();
             }
@@ -399,16 +400,16 @@ export function ParticleCanvas({
       // Render particles sorted softly by depth (far -> near)
       projected.sort((a, b) => a.p.z - b.p.z);
       for (const { sx, sy, p, proximity } of projected) {
-        const useCrimson = p.isCrimson || proximity > 0.24;
-        const rgb = useCrimson ? crimsonRgb : neutralRgb;
+        const useHighlight = p.isPlatinum || proximity > 0.24;
+        const rgb = useHighlight ? sageHighlightRgb : neutralRgb;
         const finalAlpha = Math.min(0.92, p.alpha + proximity * 0.38);
         const finalRadius = p.radius + proximity * 0.9 * p.z;
 
-        // Subtle bokeh halo on foreground crimson nodes
-        if (p.z > 0.72 && useCrimson) {
+        // Subtle bokeh halo on foreground sage nodes
+        if (p.z > 0.72 && useHighlight) {
           ctx.beginPath();
           ctx.arc(sx, sy, finalRadius * 2.8, 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${crimsonRgb}, ${(finalAlpha * 0.14).toFixed(3)})`;
+          ctx.fillStyle = `rgba(${sageHighlightRgb}, ${(finalAlpha * 0.14).toFixed(3)})`;
           ctx.fill();
         }
 

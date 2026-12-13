@@ -1,3 +1,4 @@
+import { CheckCircle2, Loader2, WifiOff } from 'lucide-react';
 import { cn } from '../../utils/cn';
 
 interface StatusPillProps {
@@ -14,19 +15,12 @@ export function StatusPill({ status, latencyMs, onClick }: StatusPillProps) {
         ? 'Checking API...'
         : 'API Unreachable';
 
-  const dotClass =
-    status === 'connected'
-      ? 'bg-emerald-500'
-      : status === 'loading'
-        ? 'bg-amber-400 animate-pulse'
-        : 'bg-red-500';
-
   const containerClass =
     status === 'connected'
-      ? 'border-zinc-200 bg-white/80 text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/80 dark:text-zinc-200'
+      ? 'border-[#D9DDE0] bg-[#FFFFFF]/95 text-[#303638] dark:border-[#89939A]/35 dark:bg-[#303638]/85 dark:text-[#F0EEE8]'
       : status === 'loading'
-        ? 'border-amber-200 bg-amber-50/70 text-amber-800 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300'
-        : 'border-red-200 bg-red-50/70 text-red-800 dark:border-red-500/25 dark:bg-red-500/10 dark:text-red-300';
+        ? 'border-[#C6AD83]/70 border-dashed bg-[#FAF8F3] text-[#5B4B30] dark:border-[#C6AD83]/40 dark:bg-[#303638]/80 dark:text-[#E2D2B5]'
+        : 'border-[#303638] border-2 bg-[#F0EEE8] text-[#171B1D] dark:border-[#D9DDE0] dark:bg-[#171B1D]/90 dark:text-[#F0EEE8]';
 
   return (
     <button
@@ -38,7 +32,13 @@ export function StatusPill({ status, latencyMs, onClick }: StatusPillProps) {
         containerClass
       )}
     >
-      <span className={cn('h-2 w-2 rounded-full', dotClass)} />
+      {status === 'connected' ? (
+        <CheckCircle2 className="h-3.5 w-3.5 text-[#60796A] dark:text-[#A8BBAE]" />
+      ) : status === 'loading' ? (
+        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#8C744E] dark:text-[#C6AD83]" />
+      ) : (
+        <WifiOff className="h-3.5 w-3.5 text-[#171B1D] dark:text-[#F0EEE8]" />
+      )}
       <span>{label}</span>
     </button>
   );

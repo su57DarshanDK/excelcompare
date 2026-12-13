@@ -12,13 +12,13 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    'bg-gradient-to-b from-red-500 via-red-600 to-rose-600 text-white border border-red-400/30 shadow-[0_2px_6px_rgba(220,38,38,0.28),0_10px_22px_-6px_rgba(225,29,72,0.42),inset_0_1px_0_rgba(255,255,255,0.28)] hover:from-red-500 hover:via-rose-500 hover:to-red-600 hover:shadow-[0_4px_12px_rgba(220,38,38,0.34),0_16px_30px_-6px_rgba(225,29,72,0.52),inset_0_1px_0_rgba(255,255,255,0.36)] hover:-translate-y-0.5 active:translate-y-[1px] active:scale-[0.985]',
+    'bg-gradient-to-b from-[#6A8675] via-[#5C7667] to-[#4E6457] text-[#F0EEE8] border border-[#45594D] shadow-[0_3px_8px_rgba(23,27,29,0.16),0_12px_26px_-8px_rgba(96,121,106,0.46),inset_0_1px_0_rgba(240,238,232,0.3)] hover:from-[#72907E] hover:via-[#60796A] hover:to-[#536B5D] hover:shadow-[0_6px_14px_rgba(23,27,29,0.22),0_16px_30px_-8px_rgba(96,121,106,0.55),inset_0_1px_0_rgba(240,238,232,0.36)] hover:-translate-y-0.5 active:translate-y-[1px] active:scale-[0.985] dark:bg-gradient-to-b dark:from-[#BED1C4] dark:via-[#A8BBAE] dark:to-[#91A998] dark:text-[#14181A] dark:border-[#D9DDE0]/60 dark:shadow-[0_4px_14px_rgba(9,12,14,0.45),0_14px_30px_-8px_rgba(168,187,174,0.34),inset_0_1px_0_rgba(255,255,255,0.65)] dark:hover:from-[#CAE0D1] dark:hover:via-[#B5C7BB] dark:hover:to-[#9BB3A2] dark:hover:shadow-[0_6px_18px_rgba(9,12,14,0.52),0_18px_36px_-8px_rgba(168,187,174,0.44)]',
   secondary:
-    'bg-zinc-900 text-white border border-zinc-700/60 shadow-[0_2px_6px_rgba(0,0,0,0.2),inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-zinc-800 hover:-translate-y-0.5 active:translate-y-[1px] active:scale-[0.985] dark:bg-zinc-100 dark:text-zinc-950 dark:border-white/60 dark:hover:bg-white',
+    'bg-[#E4E1DA] text-[#171B1D] border border-[#C8CDD2] shadow-[0_1px_3px_rgba(23,27,29,0.07),inset_0_1px_0_rgba(255,255,255,0.8)] hover:bg-[#D9DDE0] hover:-translate-y-0.5 active:translate-y-[1px] active:scale-[0.985] dark:bg-[#353C3F] dark:text-[#F0EEE8] dark:border-[#D9DDE0]/24 dark:shadow-[0_2px_8px_rgba(9,12,14,0.38),inset_0_1px_0_rgba(240,238,232,0.10)] dark:hover:bg-[#3F474B] dark:hover:border-[#D9DDE0]/36',
   outline:
-    'border border-zinc-200/90 bg-white/90 text-zinc-800 shadow-[0_1px_2px_rgba(9,9,11,0.04),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-sm hover:border-zinc-300 hover:bg-white hover:-translate-y-0.5 active:translate-y-[1px] active:scale-[0.985] dark:border-zinc-800 dark:bg-zinc-900/85 dark:text-zinc-200 dark:shadow-[0_2px_6px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,255,255,0.06)] dark:hover:border-zinc-700 dark:hover:bg-zinc-900',
+    'border border-[#D9DDE0] bg-[#FFFFFF] text-[#303638] shadow-[0_1px_3px_rgba(23,27,29,0.05),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-sm hover:border-[#89939A] hover:bg-[#FAF9F5] hover:-translate-y-0.5 active:translate-y-[1px] active:scale-[0.985] dark:border-[#D9DDE0]/24 dark:bg-[#2F3538]/90 dark:text-[#E5E8EA] dark:shadow-[0_2px_8px_rgba(9,12,14,0.36),inset_0_1px_0_rgba(240,238,232,0.09)] dark:hover:border-[#A8BBAE]/60 dark:hover:bg-[#363D41] dark:hover:text-[#F0EEE8]',
   ghost:
-    'text-zinc-600 hover:bg-zinc-100/90 hover:text-zinc-950 active:scale-[0.985] dark:text-zinc-400 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-100',
+    'text-[#5E676E] hover:bg-[#E7E4DD] hover:text-[#171B1D] active:scale-[0.985] dark:text-[#B4BDC3] dark:hover:bg-[#353C3F]/90 dark:hover:text-[#F0EEE8]',
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -38,7 +38,7 @@ export function Button({
   return (
     <button
       className={cn(
-        'inline-flex items-center justify-center font-medium transition-all duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:pointer-events-none disabled:opacity-45 cursor-pointer',
+        'inline-flex items-center justify-center font-medium transition-all duration-200 ease-out focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#60796A] dark:focus-visible:outline-[#A8BBAE] disabled:pointer-events-none disabled:opacity-45 cursor-pointer',
         variantClasses[variant],
         sizeClasses[size],
         className

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
+import { TubeCursorScene, hasWebGLSupport } from './components/TubeCursorScene';
 import { fetchHealthStatus } from './services/healthService';
 
 class ResizeObserverStub {
@@ -554,8 +555,15 @@ describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
       </MemoryRouter>
     );
     await waitFor(() => {
-      expect(screen.getByText('Master-to-Secondary Excel Comparison')).toBeInTheDocument();
+      expect(screen.getByText(/Your Excel Data\./i)).toBeInTheDocument();
+      expect(screen.getByText(/Under Control\./i)).toBeInTheDocument();
     });
+    expect(screen.getByRole('button', { name: /Start Comparing/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /View Comparison History/i })).toBeInTheDocument();
+    expect(screen.getByText('Quick Comparison')).toBeInTheDocument();
+    expect(screen.getByText('Recent Comparison')).toBeInTheDocument();
+    expect(screen.getByText('How It Works')).toBeInTheDocument();
+    expect(screen.getAllByText('DailySaleRegister_23_.xls').length).toBeGreaterThanOrEqual(1);
     unmount();
 
     render(
@@ -614,7 +622,7 @@ describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
       screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
     ).not.toBeInTheDocument();
     expect(sessionStorage.getItem('excelcompare.intro_seen.v1')).toBe('1');
-    expect(screen.getByText('Master-to-Secondary Excel Comparison')).toBeInTheDocument();
+    expect(screen.getByText(/Your Excel Data\./i)).toBeInTheDocument();
 
     // 3. Navigating across Sidebar pages never replays the intro
     vi.useRealTimers();
@@ -627,7 +635,7 @@ describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
       screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('link', { name: /^Comparison History$/i }));
+    fireEvent.click(within(sidebarNav).getByRole('link', { name: /^Comparison History$/i }));
     await waitFor(() => {
       expect(screen.getByText('DailySaleRegister_23_.xls')).toBeInTheDocument();
     });
@@ -646,7 +654,7 @@ describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
       screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
     ).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByText('Master-to-Secondary Excel Comparison')).toBeInTheDocument();
+      expect(screen.getByText(/Your Excel Data\./i)).toBeInTheDocument();
     });
   });
 
@@ -697,7 +705,33 @@ describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
       screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
     ).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(screen.getByText('Master-to-Secondary Excel Comparison')).toBeInTheDocument();
+      expect(screen.getByText(/Your Excel Data\./i)).toBeInTheDocument();
     });
+  });
+
+  it('falls back cleanly to KineticGrid when WebGL is unavailable and protects hero controls', async () => {
+    expect(hasWebGLSupport()).toBe(false);
+
+    const onUnavailable = vi.fn();
+    const { container } = render(<TubeCursorScene onWebGLUnavailable={onUnavailable} />);
+    await waitFor(() => {
+      expect(onUnavailable).toHaveBeenCalledTimes(1);
+    });
+    expect(container.querySelector('[data-testid="tube-cursor-scene"]')).toBeNull();
+
+    // Dashboard hero and KineticGrid render without errors in WebGL fallback mode
+    sessionStorage.setItem('excelcompare.intro_seen.v1', '1');
+    render(
+      <MemoryRouter initialEntries={['/dashboard']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Your Excel Data\./i)).toBeInTheDocument();
+    });
+    expect(screen.getByRole('link', { name: /Start Comparing/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /View Comparison History/i })).toBeInTheDocument();
+    expect(document.querySelector('canvas[aria-hidden="true"]')).toBeInTheDocument();
   });
 });

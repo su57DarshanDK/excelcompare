@@ -15,9 +15,9 @@ export function Card({
   return (
     <div
       className={cn(
-        'rounded-2xl border border-zinc-200/90 bg-white surface-elevated transition-all duration-200 dark:border-zinc-800/90 dark:bg-[#0e1015] print-card',
+        'rounded-2xl border border-[#D9DDE0] bg-[#FFFFFF]/96 backdrop-blur-md surface-elevated transition-all duration-200 dark:border-[#D9DDE0]/24 dark:bg-[#2E3539]/94 print-card',
         interactive &&
-          'surface-elevated-hover hover:-translate-y-0.5 hover:border-zinc-300 dark:hover:border-zinc-700',
+          'surface-elevated-hover hover:-translate-y-0.5 hover:border-[#89939A] dark:hover:border-[#A8BBAE]/60',
         className
       )}
       {...props}
@@ -35,7 +35,7 @@ export function CardHeader({
   return (
     <div
       className={cn(
-        'flex items-start justify-between gap-4 border-b border-zinc-100 px-6 py-4 dark:border-zinc-800/80',
+        'flex items-start justify-between gap-4 border-b border-[#D9DDE0]/85 px-6 py-4 dark:border-[#D9DDE0]/18',
         className
       )}
       {...props}
@@ -55,7 +55,7 @@ export function CardTitle({
   return (
     <h3
       className={cn(
-        'text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100',
+        'text-sm font-semibold tracking-tight text-[#171B1D] dark:text-[#F0EEE8]',
         className
       )}
     >
@@ -72,7 +72,7 @@ export function CardDescription({
   children: ReactNode;
 }) {
   return (
-    <p className={cn('text-xs text-zinc-500 dark:text-zinc-400', className)}>
+    <p className={cn('text-xs text-[#5E676E] dark:text-[#B4BDC3]', className)}>
       {children}
     </p>
   );
