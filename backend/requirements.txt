@@ -1,0 +1,23 @@
+# Web Framework & ASGI Server
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+python-multipart==0.0.20
+
+# Configuration & Validation
+pydantic==2.10.4
+pydantic-settings==2.7.1
+
+# Database
+sqlalchemy==2.0.37
+
+# Excel & Data Processing (used across Phase 1 boundaries & Phase 2+ engine)
+pandas==2.2.3
+openpyxl==3.1.5
+xlrd==2.0.1
+
+# Reporting
+reportlab==4.2.5
+
+# Testing
+pytest==8.3.4
+httpx==0.28.1
