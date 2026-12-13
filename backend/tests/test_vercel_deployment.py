@@ -357,9 +357,19 @@ def test_stateless_serverless_workflow_across_cold_starts_real_excel_exports_und
 def test_vercel_config_files_are_valid() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     vercel_cfg = json.loads((repo_root / "vercel.json").read_text(encoding="utf-8"))
+    assert "framework" in vercel_cfg and vercel_cfg["framework"] is None
+    assert vercel_cfg["buildCommand"] == "cd frontend && npm ci && npm run build"
     assert vercel_cfg["outputDirectory"] == "frontend/dist"
-    assert "/api/index.py" in vercel_cfg["functions"].get("api/index.py", vercel_cfg["functions"]) or "api/index.py" in vercel_cfg["functions"]
-    assert any(r["destination"] == "/api/index.py" for r in vercel_cfg["rewrites"])
+    assert "api/index.py" in vercel_cfg["functions"]
+    assert "api/blob_upload.mjs" in vercel_cfg["functions"]
+    assert any(
+        r["source"] == "/api/blob/upload" and r["destination"] == "/api/blob_upload.mjs"
+        for r in vercel_cfg["rewrites"]
+    )
+    assert any(
+        r["source"] == "/api/(.*)" and r["destination"] == "/api/index.py"
+        for r in vercel_cfg["rewrites"]
+    )
     assert any(r["destination"] == "/index.html" for r in vercel_cfg["rewrites"])
     reqs = (repo_root / "requirements.txt").read_text(encoding="utf-8")
     assert "vercel-blob" in reqs
