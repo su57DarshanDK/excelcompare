@@ -6,7 +6,10 @@ import {
   apiUploadWithProgress,
 } from './apiClient';
 import type {
+  AutoCompareRequest,
+  AutoCompareResponse,
   ClassificationFilter,
+  ComparisonHistoryResponse,
   ComparisonRecord,
   ComparisonSummaryResponse,
   ConfigurationValidationResponse,
@@ -14,6 +17,7 @@ import type {
   MappingSuggestionsResponse,
   PaginatedComparisonResultsResponse,
   PrintReportDataResponse,
+  ResultMutationResponse,
   SheetsListResponse,
   StagedWorkbookSummary,
   WorkbookDeleteResponse,
@@ -144,6 +148,8 @@ export function getComparisonResults(
     classification?: ClassificationFilter;
     duplicateOnly?: boolean;
     search?: string;
+    sortBy?: string;
+    sortDir?: 'asc' | 'desc';
     page?: number;
     pageSize?: number;
   } = {}
@@ -157,6 +163,12 @@ export function getComparisonResults(
   }
   if (params.search && params.search.trim()) {
     searchParams.set('search', params.search.trim());
+  }
+  if (params.sortBy) {
+    searchParams.set('sort_by', params.sortBy);
+  }
+  if (params.sortDir) {
+    searchParams.set('sort_dir', params.sortDir);
   }
   if (params.page) searchParams.set('page', String(params.page));
   if (params.pageSize) searchParams.set('page_size', String(params.pageSize));
@@ -178,37 +190,102 @@ export function getComparisonResultDetail(
   );
 }
 
+function buildExportQuery(params: {
+  classification?: ClassificationFilter;
+  search?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+}): string {
+  const qs = new URLSearchParams();
+  qs.set('classification', params.classification ?? 'MISSING');
+  if (params.search && params.search.trim()) qs.set('search', params.search.trim());
+  if (params.sortBy) qs.set('sort_by', params.sortBy);
+  if (params.sortDir) qs.set('sort_dir', params.sortDir);
+  return `?${qs.toString()}`;
+}
+
 export function downloadComparisonXlsx(
   workspaceId: string,
   comparisonId: string,
-  classification: ClassificationFilter = 'ALL'
+  params: {
+    classification?: ClassificationFilter;
+    search?: string;
+    sortBy?: string;
+    sortDir?: 'asc' | 'desc';
+  } = {}
 ): Promise<{ blob: Blob; filename: string }> {
-  const qs = `?classification=${encodeURIComponent(classification)}`;
+  const qs = buildExportQuery(params);
   return apiDownloadBlob(
     `/workspaces/${encodeURIComponent(workspaceId)}/comparisons/${encodeURIComponent(comparisonId)}/export/xlsx${qs}`,
-    `excelcompare_${comparisonId}_${classification.toLowerCase()}.xlsx`
+    `excelcompare_missing_${comparisonId}.xlsx`
   );
 }
 
 export function downloadComparisonPdf(
   workspaceId: string,
   comparisonId: string,
-  classification: ClassificationFilter = 'ALL'
+  params: {
+    classification?: ClassificationFilter;
+    search?: string;
+    sortBy?: string;
+    sortDir?: 'asc' | 'desc';
+  } = {}
 ): Promise<{ blob: Blob; filename: string }> {
-  const qs = `?classification=${encodeURIComponent(classification)}`;
+  const qs = buildExportQuery(params);
   return apiDownloadBlob(
     `/workspaces/${encodeURIComponent(workspaceId)}/comparisons/${encodeURIComponent(comparisonId)}/export/pdf${qs}`,
-    `excelcompare_${comparisonId}_${classification.toLowerCase()}.pdf`
+    `excelcompare_missing_${comparisonId}.pdf`
   );
 }
 
 export function getPrintReportData(
   workspaceId: string,
   comparisonId: string,
-  classification: ClassificationFilter = 'ALL'
+  params: {
+    classification?: ClassificationFilter;
+    search?: string;
+    sortBy?: string;
+    sortDir?: 'asc' | 'desc';
+  } = {}
 ): Promise<PrintReportDataResponse> {
-  const qs = `?classification=${encodeURIComponent(classification)}`;
+  const qs = buildExportQuery(params);
   return apiGet<PrintReportDataResponse>(
     `/workspaces/${encodeURIComponent(workspaceId)}/comparisons/${encodeURIComponent(comparisonId)}/export/print-data${qs}`
+  );
+}
+
+export function getComparisonHistory(limit = 50): Promise<ComparisonHistoryResponse> {
+  return apiGet<ComparisonHistoryResponse>(
+    `/comparisons/history?limit=${encodeURIComponent(String(limit))}`
+  );
+}
+
+export function autoCompareWorkbooks(
+  workspaceId: string,
+  payload: AutoCompareRequest = {}
+): Promise<AutoCompareResponse> {
+  return apiPost<AutoCompareResponse>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/auto-compare`,
+    payload
+  );
+}
+
+export function deleteComparisonResultRow(
+  workspaceId: string,
+  comparisonId: string,
+  resultId: string
+): Promise<ResultMutationResponse> {
+  return apiDelete<ResultMutationResponse>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/comparisons/${encodeURIComponent(comparisonId)}/results/${encodeURIComponent(resultId)}`
+  );
+}
+
+export function restoreComparisonResultRow(
+  workspaceId: string,
+  comparisonId: string,
+  resultId: string
+): Promise<ResultMutationResponse> {
+  return apiPost<ResultMutationResponse>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/comparisons/${encodeURIComponent(comparisonId)}/results/${encodeURIComponent(resultId)}/restore`
   );
 }

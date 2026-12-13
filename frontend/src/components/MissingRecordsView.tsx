@@ -1,0 +1,621 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  AlertCircle,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  FileSpreadsheet,
+  FileText,
+  Loader2,
+  Printer,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  deleteComparisonResultRow,
+  downloadComparisonPdf,
+  downloadComparisonXlsx,
+  getComparisonResults,
+  restoreComparisonResultRow,
+} from '../services/workspaceService';
+import type {
+  ComparisonRecord,
+  ComparisonSummary,
+  ComparisonSummaryResponse,
+  PaginatedComparisonResultsResponse,
+} from '../types/api';
+import { cn } from '../utils/cn';
+import { Badge } from './ui/Badge';
+import { Button } from './ui/Button';
+import { Card, CardContent } from './ui/Card';
+
+interface MissingRecordsViewProps {
+  workspaceId: string;
+  comparison: ComparisonSummaryResponse;
+  identifierColumn: string;
+  file1Name: string;
+  file2Name: string;
+  onSummaryChange: (nextSummary: ComparisonSummary) => void;
+}
+
+function triggerBrowserDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function MissingRecordsView({
+  workspaceId,
+  comparison,
+  identifierColumn,
+  file1Name,
+  file2Name,
+  onSummaryChange,
+}: MissingRecordsViewProps) {
+  const navigate = useNavigate();
+  const { comparison_id: comparisonId, summary } = comparison;
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<string>('');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [page, setPage] = useState(1);
+
+  const [resultsData, setResultsData] =
+    useState<PaginatedComparisonResultsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [exportingKind, setExportingKind] = useState<'xlsx' | 'pdf' | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  const [confirmDeleteRec, setConfirmDeleteRec] = useState<ComparisonRecord | null>(null);
+  const [mutatingRowId, setMutatingRowId] = useState<string | null>(null);
+  const [lastDeleted, setLastDeleted] = useState<{
+    resultId: string;
+    keyDisplay: string;
+    fileARow: number | null;
+  } | null>(null);
+
+  const pageSize = 50;
+
+  const fetchMissingRecords = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await getComparisonResults(workspaceId, comparisonId, {
+        classification: 'MISSING',
+        search: searchQuery,
+        sortBy: sortBy || undefined,
+        sortDir: sortBy ? sortDir : undefined,
+        page,
+        pageSize,
+      });
+      setResultsData(res);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Failed to load missing records.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [workspaceId, comparisonId, searchQuery, sortBy, sortDir, page]);
+
+  useEffect(() => {
+    void fetchMissingRecords();
+  }, [fetchMissingRecords]);
+
+  const items = resultsData?.items ?? [];
+
+  // Preserve strict File A column order:
+  // 1. SL No. | 2. File A Row No. | 3. Original identification column | 4+. Remaining File A columns
+  const orderedFileACols = useMemo(() => {
+    const rawCols: string[] = [];
+    const seen = new Set<string>();
+    for (const rec of items) {
+      if (!rec.file_a_original) continue;
+      for (const k of Object.keys(rec.file_a_original)) {
+        if (!seen.has(k)) {
+          seen.add(k);
+          rawCols.push(k);
+        }
+      }
+    }
+    if (identifierColumn && seen.has(identifierColumn)) {
+      return [identifierColumn, ...rawCols.filter((c) => c !== identifierColumn)];
+    }
+    return rawCols.length > 0 ? rawCols : identifierColumn ? [identifierColumn] : [];
+  }, [items, identifierColumn]);
+
+  const handleSort = (columnKey: string) => {
+    if (sortBy === columnKey) {
+      setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(columnKey);
+      setSortDir('asc');
+    }
+    setPage(1);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteRec) return;
+    const target = confirmDeleteRec;
+    setMutatingRowId(target.result_id);
+    setError(null);
+    try {
+      const mutation = await deleteComparisonResultRow(
+        workspaceId,
+        comparisonId,
+        target.result_id
+      );
+      setConfirmDeleteRec(null);
+      setLastDeleted({
+        resultId: target.result_id,
+        keyDisplay: target.original_key_display || '(Blank)',
+        fileARow: target.file_a_row,
+      });
+      onSummaryChange(mutation.summary);
+      await fetchMissingRecords();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete row.');
+      setConfirmDeleteRec(null);
+    } finally {
+      setMutatingRowId(null);
+    }
+  };
+
+  const handleUndoDelete = async () => {
+    if (!lastDeleted) return;
+    setMutatingRowId(lastDeleted.resultId);
+    setError(null);
+    try {
+      const mutation = await restoreComparisonResultRow(
+        workspaceId,
+        comparisonId,
+        lastDeleted.resultId
+      );
+      setLastDeleted(null);
+      onSummaryChange(mutation.summary);
+      await fetchMissingRecords();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to undo deletion.');
+    } finally {
+      setMutatingRowId(null);
+    }
+  };
+
+  const handleDownload = async (kind: 'xlsx' | 'pdf') => {
+    setExportingKind(kind);
+    setExportError(null);
+    const params = {
+      classification: 'MISSING' as const,
+      search: searchQuery || undefined,
+      sortBy: sortBy || undefined,
+      sortDir: sortBy ? sortDir : undefined,
+    };
+    try {
+      const { blob, filename } =
+        kind === 'xlsx'
+          ? await downloadComparisonXlsx(workspaceId, comparisonId, params)
+          : await downloadComparisonPdf(workspaceId, comparisonId, params);
+      triggerBrowserDownload(blob, filename);
+    } catch (err) {
+      setExportError(
+        err instanceof Error
+          ? err.message
+          : `Failed to download ${kind.toUpperCase()} report.`
+      );
+    } finally {
+      setExportingKind(null);
+    }
+  };
+
+  const handlePrint = () => {
+    const qs = new URLSearchParams();
+    qs.set('classification', 'MISSING');
+    if (searchQuery.trim()) qs.set('search', searchQuery.trim());
+    if (sortBy) {
+      qs.set('sortBy', sortBy);
+      qs.set('sortDir', sortDir);
+    }
+    navigate(`/workspaces/${workspaceId}/comparisons/${comparisonId}/print?${qs.toString()}`);
+  };
+
+  const foundInBoth = summary.matched_records + summary.changed_records;
+
+  return (
+    <section aria-label="Missing Records Results" className="space-y-5 animate-fade-up">
+      {/* Summary KPI Row */}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Card>
+          <CardContent className="py-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Total Records in File A
+            </p>
+            <p className="mt-1 font-mono text-2xl font-bold text-zinc-950 dark:text-white">
+              {summary.total_file_a_records.toLocaleString()}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-zinc-500">{file1Name}</p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="py-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+              Total Records in File B
+            </p>
+            <p className="mt-1 font-mono text-2xl font-bold text-zinc-950 dark:text-white">
+              {summary.total_file_b_records.toLocaleString()}
+            </p>
+            <p className="mt-0.5 truncate text-[11px] text-zinc-500">{file2Name}</p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardContent className="py-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+              Found in Both Files
+            </p>
+            <p className="mt-1 font-mono text-2xl font-bold text-emerald-700 dark:text-emerald-400">
+              {foundInBoth.toLocaleString()}
+            </p>
+            <p className="mt-0.5 text-[11px] text-zinc-500">Matched cleanly</p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-red-300/80 bg-red-50/40 dark:border-red-500/30 dark:bg-red-500/5">
+          <CardContent className="py-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-red-700 dark:text-rose-400">
+              Missing from File B
+            </p>
+            <p className="mt-1 font-mono text-2xl font-bold text-red-600 dark:text-rose-400">
+              {summary.missing_records.toLocaleString()}
+            </p>
+            <p className="mt-0.5 text-[11px] text-red-700/80 dark:text-rose-300/80">
+              Present in File A only
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Controls & Download Toolbar */}
+      <Card>
+        <CardContent className="space-y-4 py-4">
+          <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-lg font-bold text-zinc-950 dark:text-white">
+                Missing Records (From File A)
+              </h2>
+              <Badge tone="neutral">
+                Matched by <code className="ml-1 font-mono">{identifierColumn}</code>
+              </Badge>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => void handleDownload('xlsx')}
+                disabled={exportingKind !== null}
+                icon={
+                  exportingKind === 'xlsx' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                  )
+                }
+              >
+                {exportingKind === 'xlsx'
+                  ? 'Exporting...'
+                  : 'Download Missing Records as Excel'}
+              </Button>
+
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => void handleDownload('pdf')}
+                disabled={exportingKind !== null}
+                icon={
+                  exportingKind === 'pdf' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <FileText className="h-3.5 w-3.5" />
+                  )
+                }
+              >
+                {exportingKind === 'pdf'
+                  ? 'Generating PDF...'
+                  : 'Download Missing Records as PDF'}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handlePrint}
+                icon={<Printer className="h-3.5 w-3.5" />}
+              >
+                Print Results
+              </Button>
+            </div>
+          </div>
+
+          {exportError && (
+            <div className="flex items-center gap-2 rounded-xl border border-red-300 bg-red-50/70 px-3.5 py-2.5 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+              <AlertCircle className="h-4 w-4 shrink-0" />
+              <span>{exportError}</span>
+            </div>
+          )}
+
+          {lastDeleted && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300/80 bg-emerald-50/80 px-4 py-2.5 text-xs text-emerald-900 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
+            >
+              <span>
+                Deleted record <strong className="font-mono">{lastDeleted.keyDisplay}</strong>{' '}
+                (File A Row {lastDeleted.fileARow ?? '—'}). Original Excel files remain untouched.
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleUndoDelete()}
+                disabled={mutatingRowId === lastDeleted.resultId}
+                icon={<RotateCcw className="h-3.5 w-3.5" />}
+              >
+                Undo
+              </Button>
+            </div>
+          )}
+
+          <div className="flex flex-col justify-between gap-3 border-t border-zinc-100 pt-3 sm:flex-row sm:items-center dark:border-zinc-800/80">
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              <strong>SL No.</strong> numbers this report sequentially (1, 2, 3...) and updates automatically on delete, filter, or sort.{' '}
+              <strong>File A Row No.</strong> always preserves the exact original Excel row.
+            </p>
+
+            <div className="relative w-full shrink-0 sm:w-68">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Filter missing records..."
+                aria-label="Filter missing records"
+                className="h-9 w-full rounded-xl border border-zinc-200 bg-zinc-50 pr-8 pl-8 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-red-500 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setPage(1);
+                  }}
+                  aria-label="Clear filter"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {error && (
+        <div className="rounded-xl border border-red-300 bg-red-50/70 px-4 py-3 text-xs font-medium text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300">
+          {error}
+        </div>
+      )}
+
+      {/* Missing Records Table preserving ALL original File A columns */}
+      <div className="relative overflow-hidden rounded-2xl border border-zinc-200/90 bg-white surface-elevated dark:border-zinc-800/90 dark:bg-[#0e1015]">
+        {loading && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-white/70 backdrop-blur-[1px] dark:bg-zinc-950/70">
+            <div className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-4 py-2 text-xs font-medium text-zinc-700 shadow-sm dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-red-500" />
+              Loading missing records...
+            </div>
+          </div>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-xs">
+            <thead>
+              <tr className="border-b border-zinc-200 bg-zinc-50/90 text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-950/70 dark:text-zinc-400">
+                <th className="whitespace-nowrap px-4 py-3.5 text-right">SL No.</th>
+                <th className="whitespace-nowrap px-4 py-3.5 text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleSort('file_a_row')}
+                    className="inline-flex items-center gap-1 uppercase hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                  >
+                    File A Row No.
+                    <ArrowUpDown
+                      className={cn(
+                        'h-3 w-3',
+                        sortBy === 'file_a_row' ? 'text-red-500' : 'opacity-50'
+                      )}
+                    />
+                  </button>
+                </th>
+
+                {orderedFileACols.map((col) => (
+                  <th key={col} className="whitespace-nowrap px-4 py-3.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSort(col)}
+                      className="inline-flex items-center gap-1 uppercase hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                    >
+                      {col}
+                      <ArrowUpDown
+                        className={cn(
+                          'h-3 w-3',
+                          sortBy === col ? 'text-red-500' : 'opacity-50'
+                        )}
+                      />
+                    </button>
+                  </th>
+                ))}
+
+                <th className="whitespace-nowrap px-4 py-3.5 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
+              {items.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={orderedFileACols.length + 3}
+                    className="px-4 py-12 text-center text-xs text-zinc-500 dark:text-zinc-400"
+                  >
+                    {loading
+                      ? 'Loading...'
+                      : 'No missing records found. Every File A record exists in File B.'}
+                  </td>
+                </tr>
+              ) : (
+                items.map((rec, idx) => {
+                  const slNo = rec.sl_no ?? (page - 1) * pageSize + idx + 1;
+                  const orig = rec.file_a_original || {};
+
+                  return (
+                    <tr
+                      key={rec.result_id}
+                      className="transition-colors hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50"
+                    >
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-zinc-700 dark:text-zinc-300">
+                        {slNo}
+                      </td>
+                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono font-semibold text-red-600 dark:text-rose-400">
+                        {rec.file_a_row ?? '—'}
+                      </td>
+
+                      {orderedFileACols.map((col, cIdx) => (
+                        <td
+                          key={`${rec.result_id}-${col}`}
+                          className={cn(
+                            'whitespace-nowrap px-4 py-3 text-xs',
+                            cIdx === 0
+                              ? 'font-mono font-semibold text-zinc-950 dark:text-white'
+                              : 'text-zinc-700 dark:text-zinc-300'
+                          )}
+                        >
+                          {orig[col] !== undefined && orig[col] !== ''
+                            ? orig[col]
+                            : '—'}
+                        </td>
+                      ))}
+
+                      <td className="whitespace-nowrap px-4 py-3 text-right">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={mutatingRowId === rec.result_id}
+                          onClick={() => setConfirmDeleteRec(rec)}
+                          icon={<Trash2 className="h-3.5 w-3.5 text-red-500" />}
+                          className="text-red-600 hover:bg-red-50 hover:text-red-700 dark:text-rose-400 dark:hover:bg-red-500/10"
+                        >
+                          Delete Row
+                        </Button>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {resultsData && resultsData.total_pages > 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200/80 px-4 py-3 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+            <span>
+              Page <strong className="text-zinc-900 dark:text-zinc-100">{resultsData.page}</strong> of{' '}
+              <strong className="text-zinc-900 dark:text-zinc-100">{resultsData.total_pages}</strong>{' '}
+              ({resultsData.filtered_items.toLocaleString()} missing records)
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={resultsData.page <= 1}
+                onClick={() => setPage(resultsData.page - 1)}
+                icon={<ChevronLeft className="h-3.5 w-3.5" />}
+              >
+                Previous
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={resultsData.page >= resultsData.total_pages}
+                onClick={() => setPage(resultsData.page + 1)}
+              >
+                Next
+                <ChevronRight className="ml-1 h-3.5 w-3.5" />
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Confirmation Dialog */}
+      {confirmDeleteRec && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-row-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-[#0e1015]">
+            <h3
+              id="delete-row-title"
+              className="font-display text-base font-bold text-zinc-950 dark:text-white"
+            >
+              Delete row from missing records?
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+              Remove key{' '}
+              <strong className="font-mono text-zinc-900 dark:text-zinc-100">
+                {confirmDeleteRec.original_key_display || '(Blank)'}
+              </strong>{' '}
+              (File A Row No. <strong>{confirmDeleteRec.file_a_row ?? '—'}</strong>) from the missing records report and exports? Your original Excel files will never be modified, SL No. will recalculate automatically, and you can undo right after deleting.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmDeleteRec(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={mutatingRowId === confirmDeleteRec.result_id}
+                onClick={() => void handleConfirmDelete()}
+                icon={<Trash2 className="h-3.5 w-3.5" />}
+              >
+                Confirm Delete
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

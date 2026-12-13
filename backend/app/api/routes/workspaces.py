@@ -7,12 +7,15 @@ from fastapi import APIRouter, Body, File, Form, Query, Request, UploadFile, sta
 from fastapi.responses import StreamingResponse
 
 from app.schemas.comparison import (
+    AutoCompareRequest,
+    AutoCompareResponse,
     CompareExecutionRequest,
     ComparisonRecord,
     ComparisonSummaryResponse,
     ExportFilter,
     PaginatedComparisonResultsResponse,
     PrintReportDataResponse,
+    ResultMutationResponse,
 )
 from app.schemas.workspace import (
     ConfigurationValidationResponse,
@@ -194,6 +197,53 @@ async def execute_comparison(
     return service.execute_comparison(workspace_id, field_rules=rules)
 
 
+@router.post(
+    "/{workspace_id}/auto-compare",
+    response_model=AutoCompareResponse,
+    summary="Automatically detect matching column and compare Excel File 1 vs Excel File 2",
+)
+async def auto_compare_workbooks(
+    request: Request,
+    workspace_id: str,
+    payload: Optional[AutoCompareRequest] = Body(default=None),
+) -> AutoCompareResponse:
+    """One-click automatic comparison with optional matching-column fallback selection."""
+    service = _get_workspace_service(request)
+    return service.auto_compare(workspace_id, payload or AutoCompareRequest())
+
+
+@router.delete(
+    "/{workspace_id}/comparisons/{comparison_id}/results/{result_id}",
+    response_model=ResultMutationResponse,
+    summary="Remove a result row from comparison results and exports",
+)
+async def delete_comparison_result_row(
+    request: Request,
+    workspace_id: str,
+    comparison_id: str,
+    result_id: str,
+) -> ResultMutationResponse:
+    """Delete a result row from comparison results only (source Excel files are untouched)."""
+    service = _get_workspace_service(request)
+    return service.delete_comparison_result(workspace_id, comparison_id, result_id)
+
+
+@router.post(
+    "/{workspace_id}/comparisons/{comparison_id}/results/{result_id}/restore",
+    response_model=ResultMutationResponse,
+    summary="Undo deletion of a comparison result row",
+)
+async def restore_comparison_result_row(
+    request: Request,
+    workspace_id: str,
+    comparison_id: str,
+    result_id: str,
+) -> ResultMutationResponse:
+    """Restore a previously deleted result row into comparison results and exports."""
+    service = _get_workspace_service(request)
+    return service.restore_comparison_result(workspace_id, comparison_id, result_id)
+
+
 @router.get(
     "/{workspace_id}/comparisons/{comparison_id}",
     response_model=ComparisonSummaryResponse,
@@ -210,7 +260,7 @@ async def get_comparison_summary(
 @router.get(
     "/{workspace_id}/comparisons/{comparison_id}/results",
     response_model=PaginatedComparisonResultsResponse,
-    summary="Get paginated, filterable comparison results",
+    summary="Get paginated, filterable, sortable comparison results",
 )
 async def get_comparison_results(
     request: Request,
@@ -222,10 +272,12 @@ async def get_comparison_results(
     ),
     duplicate_only: bool = Query(default=False),
     search: str = Query(default="", max_length=150),
+    sort_by: Optional[str] = Query(default=None, max_length=120),
+    sort_dir: str = Query(default="asc", pattern="^(asc|desc)$"),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=50, ge=1, le=200),
 ) -> PaginatedComparisonResultsResponse:
-    """Return paginated comparison records with classification and search filters."""
+    """Return paginated comparison records with sequential sl_no and immutable file_a_row."""
     service = _get_workspace_service(request)
     return service.get_comparison_results(
         workspace_id=workspace_id,
@@ -233,6 +285,8 @@ async def get_comparison_results(
         classification=classification,
         duplicate_only=duplicate_only,
         search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
         page=page,
         page_size=page_size,
     )
@@ -255,18 +309,26 @@ async def get_comparison_result_detail(
 
 @router.get(
     "/{workspace_id}/comparisons/{comparison_id}/export/xlsx",
-    summary="Download formatted 10-worksheet Excel comparison workbook",
+    summary="Download formatted Excel workbook of File A missing records",
 )
 async def export_comparison_xlsx(
     request: Request,
     workspace_id: str,
     comparison_id: str,
-    classification: ExportFilter = Query(default=ExportFilter.ALL),
+    classification: ExportFilter = Query(default=ExportFilter.MISSING),
+    search: str = Query(default="", max_length=150),
+    sort_by: Optional[str] = Query(default=None, max_length=120),
+    sort_dir: str = Query(default="asc", pattern="^(asc|desc)$"),
 ) -> StreamingResponse:
-    """Stream a professional OpenPyXL .xlsx workbook for the saved comparison."""
+    """Stream an OpenPyXL .xlsx workbook exporting only File A missing records."""
     service = _get_workspace_service(request)
     content, filename = service.export_comparison_xlsx(
-        workspace_id, comparison_id, export_filter=classification
+        workspace_id,
+        comparison_id,
+        export_filter=classification,
+        search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
     )
     return StreamingResponse(
         BytesIO(content),
@@ -277,18 +339,26 @@ async def export_comparison_xlsx(
 
 @router.get(
     "/{workspace_id}/comparisons/{comparison_id}/export/pdf",
-    summary="Download formatted ReportLab PDF comparison report",
+    summary="Download formatted ReportLab PDF of File A missing records",
 )
 async def export_comparison_pdf(
     request: Request,
     workspace_id: str,
     comparison_id: str,
-    classification: ExportFilter = Query(default=ExportFilter.ALL),
+    classification: ExportFilter = Query(default=ExportFilter.MISSING),
+    search: str = Query(default="", max_length=150),
+    sort_by: Optional[str] = Query(default=None, max_length=120),
+    sort_dir: str = Query(default="asc", pattern="^(asc|desc)$"),
 ) -> StreamingResponse:
-    """Stream a ReportLab A4 landscape PDF audit report for the saved comparison."""
+    """Stream a ReportLab A4 landscape PDF exporting only File A missing records."""
     service = _get_workspace_service(request)
     content, filename = service.export_comparison_pdf(
-        workspace_id, comparison_id, export_filter=classification
+        workspace_id,
+        comparison_id,
+        export_filter=classification,
+        search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
     )
     return StreamingResponse(
         BytesIO(content),
@@ -300,16 +370,24 @@ async def export_comparison_pdf(
 @router.get(
     "/{workspace_id}/comparisons/{comparison_id}/export/print-data",
     response_model=PrintReportDataResponse,
-    summary="Get structured report data for browser Print / Save-as-PDF page",
+    summary="Get structured Missing Records payload for browser Print / Save-as-PDF",
 )
 async def get_comparison_print_data(
     request: Request,
     workspace_id: str,
     comparison_id: str,
-    classification: ExportFilter = Query(default=ExportFilter.ALL),
+    classification: ExportFilter = Query(default=ExportFilter.MISSING),
+    search: str = Query(default="", max_length=150),
+    sort_by: Optional[str] = Query(default=None, max_length=120),
+    sort_dir: str = Query(default="asc", pattern="^(asc|desc)$"),
 ) -> PrintReportDataResponse:
-    """Return structured comparison report payload for browser print layout."""
+    """Return structured missing-records payload for browser print layout."""
     service = _get_workspace_service(request)
     return service.get_print_report_data(
-        workspace_id, comparison_id, export_filter=classification
+        workspace_id,
+        comparison_id,
+        export_filter=classification,
+        search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
     )

@@ -33,6 +33,8 @@ interface WorkbookDropzoneProps {
   exampleHint: string;
   maxSizeMb?: number;
   slotState: WorkbookUploadSlotState;
+  selectedSheet?: string;
+  onSheetChange?: (sheetName: string) => void;
   onUploadFile: (file: File) => void;
   onRemoveFile: () => void;
 }
@@ -49,6 +51,8 @@ export function WorkbookDropzone({
   exampleHint,
   maxSizeMb = 25,
   slotState,
+  selectedSheet,
+  onSheetChange,
   onUploadFile,
   onRemoveFile,
 }: WorkbookDropzoneProps) {
@@ -260,12 +264,18 @@ export function WorkbookDropzone({
                       <>
                         <span className="inline-flex items-center gap-1 font-medium text-emerald-700 dark:text-emerald-400">
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          Inspected ({summary.extension}) · SHA-256{' '}
-                          <code className="font-mono">{summary.sha256_digest.slice(0, 8)}</code>
+                          Ready ({summary.extension}) ·{' '}
+                          {(
+                            summary.sheets.find((s) => s.name === (selectedSheet || summary.selected_sheet))
+                              ?.row_count ??
+                            summary.sheets[0]?.row_count ??
+                            0
+                          ).toLocaleString()}{' '}
+                          rows
                         </span>
                         <span className="inline-flex items-center gap-1 text-zinc-500 dark:text-zinc-400">
                           <Layers className="h-3.5 w-3.5" />
-                          {summary.sheet_count} worksheet{summary.sheet_count === 1 ? '' : 's'}
+                          {summary.sheet_count} sheet{summary.sheet_count === 1 ? '' : 's'}
                         </span>
                       </>
                     )}
@@ -295,6 +305,29 @@ export function WorkbookDropzone({
                   className="h-full rounded-full bg-gradient-to-r from-red-500 to-rose-500 transition-all duration-200"
                   style={{ width: `${Math.max(8, progress)}%` }}
                 />
+              </div>
+            )}
+
+            {isReady && summary.sheets.length > 1 && onSheetChange && (
+              <div className="mt-3 flex items-center gap-2 text-xs">
+                <label
+                  htmlFor={`sheet-${slotLabel}`}
+                  className="font-medium text-zinc-600 dark:text-zinc-400"
+                >
+                  Sheet:
+                </label>
+                <select
+                  id={`sheet-${slotLabel}`}
+                  value={selectedSheet || summary.selected_sheet || summary.sheets[0].name}
+                  onChange={(e) => onSheetChange(e.target.value)}
+                  className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-xs font-medium text-zinc-900 focus:border-red-500 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                >
+                  {summary.sheets.map((s) => (
+                    <option key={s.name} value={s.name}>
+                      {s.name} ({s.row_count.toLocaleString()} rows)
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
 

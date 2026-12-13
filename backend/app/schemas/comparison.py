@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -156,6 +156,7 @@ class FieldDifference(BaseModel):
 class ComparisonRecord(BaseModel):
     """Single audited comparison record preserving original workbook row data."""
 
+    sl_no: Optional[int] = Field(default=None, ge=1)
     result_id: str
     classification: RecordClassification
     duplicate_flags: DuplicateFlags = Field(default_factory=DuplicateFlags)
@@ -270,3 +271,65 @@ class PrintReportDataResponse(BaseModel):
     records: List[ComparisonRecord] = Field(default_factory=list)
     total_matching_records: int = Field(default=0, ge=0)
     truncated: bool = Field(default=False)
+
+
+class AutoCompareRequest(BaseModel):
+    """Streamlined one-click automatic comparison payload."""
+
+    file_a_sheet: Optional[str] = None
+    file_b_sheet: Optional[str] = None
+    identifier_column: Optional[str] = Field(
+        default=None,
+        description="Optional explicit matching column when automatic detection asks for user confirmation.",
+    )
+
+
+class AutoCompareCandidate(BaseModel):
+    """Candidate common column scored during automatic ID column detection."""
+
+    column_name: str
+    target_column: str
+    uniqueness_a: float = Field(..., ge=0.0, le=1.0)
+    uniqueness_b: float = Field(..., ge=0.0, le=1.0)
+    reason: str
+
+
+class AutoCompareResponse(BaseModel):
+    """Outcome of automatic matching: either completed comparison or matching-column prompt."""
+
+    status: Literal["completed", "needs_identifier_selection"]
+    comparison: Optional[ComparisonSummaryResponse] = None
+    identifier_column: Optional[str] = None
+    message: str = ""
+    candidates: List[AutoCompareCandidate] = Field(default_factory=list)
+
+
+class ResultMutationResponse(BaseModel):
+    """Confirmation payload after deleting or restoring a result row (supports immediate undo)."""
+
+    status: Literal["deleted", "restored"]
+    comparison_id: str
+    workspace_id: str
+    result_id: str
+    record: ComparisonRecord
+    summary: ComparisonSummary
+
+
+class ComparisonHistoryItem(BaseModel):
+    """Concise SQLite history entry for one-way File A vs File B comparisons."""
+
+    comparison_id: str
+    workspace_id: Optional[str] = None
+    compared_at: datetime
+    file_a_filename: str
+    file_b_filename: str
+    total_file_a_records: int = Field(default=0, ge=0)
+    total_file_b_records: int = Field(default=0, ge=0)
+    found_in_both_count: int = Field(default=0, ge=0)
+    missing_records_count: int = Field(default=0, ge=0)
+
+
+class ComparisonHistoryResponse(BaseModel):
+    """List of saved comparison runs ordered newest first."""
+
+    items: List[ComparisonHistoryItem] = Field(default_factory=list)

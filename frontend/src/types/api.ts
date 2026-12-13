@@ -244,6 +244,7 @@ export interface FieldDifference {
 }
 
 export interface ComparisonRecord {
+  sl_no?: number | null;
   result_id: string;
   classification: RecordClassification;
   duplicate_flags: DuplicateFlags;
@@ -330,4 +331,51 @@ export interface PaginatedComparisonResultsResponse {
   filtered_items: number;
   total_pages: number;
   items: ComparisonRecord[];
+}
+
+export interface AutoCompareRequest {
+  file_a_sheet?: string | null;
+  file_b_sheet?: string | null;
+  identifier_column?: string | null;
+}
+
+export interface AutoCompareCandidate {
+  column_name: string;
+  target_column: string;
+  uniqueness_a: number;
+  uniqueness_b: number;
+  reason: string;
+}
+
+export interface AutoCompareResponse {
+  status: 'completed' | 'needs_identifier_selection';
+  comparison: ComparisonSummaryResponse | null;
+  identifier_column: string | null;
+  message: string;
+  candidates: AutoCompareCandidate[];
+}
+
+export interface ResultMutationResponse {
+  status: 'deleted' | 'restored';
+  comparison_id: string;
+  workspace_id: string;
+  result_id: string;
+  record: ComparisonRecord;
+  summary: ComparisonSummary;
+}
+
+export interface ComparisonHistoryItem {
+  comparison_id: string;
+  workspace_id: string | null;
+  compared_at: string;
+  file_a_filename: string;
+  file_b_filename: string;
+  total_file_a_records: number;
+  total_file_b_records: number;
+  found_in_both_count: number;
+  missing_records_count: number;
+}
+
+export interface ComparisonHistoryResponse {
+  items: ComparisonHistoryItem[];
 }

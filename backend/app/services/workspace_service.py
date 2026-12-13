@@ -13,6 +13,7 @@ import uuid
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.comparison.auto_matcher import resolve_auto_match_plan
 from app.comparison.comparison_orchestrator import ComparisonOrchestrator
 from app.core.config import Settings
 from app.core.exceptions import (
@@ -32,14 +33,21 @@ from app.exporters.pdf_exporter import PdfComparisonExporter
 from app.models.comparison_job import ComparisonJob
 from app.schemas.common import ErrorDetail
 from app.schemas.comparison import (
+    AutoCompareRequest,
+    AutoCompareResponse,
+    ComparisonHistoryItem,
+    ComparisonHistoryResponse,
     ComparisonRecord,
     ComparisonResult,
+    ComparisonSummary,
     ComparisonSummaryResponse,
     ExportFilter,
     FieldComparisonRules,
     IdentifierMode,
     PaginatedComparisonResultsResponse,
     PrintReportDataResponse,
+    RecordClassification,
+    ResultMutationResponse,
 )
 from app.schemas.workspace import (
     ConfigurationValidationResponse,
@@ -546,12 +554,328 @@ class WorkspaceService:
 
         return self._to_summary_response(result)
 
+    def auto_compare(
+        self, workspace_id: str, payload: AutoCompareRequest
+    ) -> AutoCompareResponse:
+        """Automatically pair columns, identify matching column, and compare File 1 vs File 2."""
+        ws_dir, meta = self._load_workspace(workspace_id)
+        rec_a = meta.workbooks.get(WorkbookSlot.FILE_A.value)
+        rec_b = meta.workbooks.get(WorkbookSlot.FILE_B.value)
+
+        if rec_a is None or rec_b is None:
+            raise ValidationAppError(
+                message="Please upload both Excel File 1 and Excel File 2 before comparing.",
+                code="MISSING_WORKBOOKS",
+            )
+
+        path_a = ws_dir / rec_a.staged_filename
+        path_b = ws_dir / rec_b.staged_filename
+        if not path_a.exists() or not path_b.exists():
+            raise NotFoundAppError(
+                message="Uploaded workbook files could not be located in workspace.",
+                code="WORKBOOK_NOT_FOUND",
+            )
+
+        sheet_a_summary = self._resolve_preferred_sheet(
+            rec_a.summary, payload.file_a_sheet
+        )
+        sheet_b_summary = self._resolve_preferred_sheet(
+            rec_b.summary, payload.file_b_sheet
+        )
+
+        if sheet_a_summary.is_empty or sheet_b_summary.is_empty:
+            raise ValidationAppError(
+                message="One of the selected worksheets has no populated rows to compare.",
+                code="WORKBOOK_EMPTY",
+            )
+
+        fmt_a = rec_a.summary.detected_format or rec_a.summary.extension
+        fmt_b = rec_b.summary.detected_format or rec_b.summary.extension
+
+        _, rows_a = self._workbook_service.read_sheet_rows(
+            path_a, fmt_a, sheet_a_summary.name
+        )
+        _, rows_b = self._workbook_service.read_sheet_rows(
+            path_b, fmt_b, sheet_b_summary.name
+        )
+
+        plan = resolve_auto_match_plan(
+            workbook_service=self._workbook_service,
+            workspace_id=workspace_id,
+            sheet_a=sheet_a_summary,
+            sheet_b=sheet_b_summary,
+            rows_a=rows_a,
+            rows_b=rows_b,
+            requested_identifier_column=payload.identifier_column,
+        )
+
+        if not plan.confident or not plan.configuration_identifier:
+            self._touch_expiration(ws_dir, meta)
+            self._save_meta(ws_dir, meta)
+            return AutoCompareResponse(
+                status="needs_identifier_selection",
+                comparison=None,
+                identifier_column=None,
+                message=plan.reason,
+                candidates=plan.candidates,
+            )
+
+        config = WorkspaceConfigurationRequest(
+            file_a_sheet=sheet_a_summary.name,
+            file_b_sheet=sheet_b_summary.name,
+            identifier_mode=IdentifierMode.SINGLE,
+            identifier_columns=[plan.configuration_identifier],
+            column_mappings=plan.column_mappings,
+            compared_fields=[
+                m.source_column for m in plan.column_mappings if m.compare_values
+            ],
+            require_field_comparison=False,
+            case_sensitive_ids=False,
+            trim_whitespace=True,
+        )
+        meta.configuration = config
+
+        rules = FieldComparisonRules(
+            trim_field_whitespace=True,
+            case_sensitive_values=True,
+            normalize_numeric_values=False,
+            normalize_dates=True,
+            treat_blank_and_null_equal=True,
+        )
+        result = self._orchestrator.run(
+            workspace_id=workspace_id,
+            configuration=config,
+            rows_a=rows_a,
+            rows_b=rows_b,
+            field_rules=rules,
+            baseline_filename=rec_a.summary.original_filename,
+            target_filename=rec_b.summary.original_filename,
+        )
+
+        result_path = ws_dir / f"{result.comparison_id}.json"
+        result_path.write_text(
+            json.dumps(result.model_dump(mode="json")),
+            encoding="utf-8",
+        )
+        self._touch_expiration(ws_dir, meta)
+        self._save_meta(ws_dir, meta)
+        self._persist_job_metadata(rec_a.summary, rec_b.summary, config, result)
+
+        return AutoCompareResponse(
+            status="completed",
+            comparison=self._to_summary_response(result),
+            identifier_column=plan.configuration_identifier,
+            message=plan.reason,
+            candidates=plan.candidates,
+        )
+
+    def delete_comparison_result(
+        self, workspace_id: str, comparison_id: str, result_id: str
+    ) -> ResultMutationResponse:
+        """Delete a single result row from saved comparison results & exports without altering source files."""
+        self._validate_opaque_id(result_id, "result ID")
+        ws_dir, meta = self._load_workspace(workspace_id)
+        result = self._load_comparison_result(workspace_id, comparison_id)
+
+        target_idx: Optional[int] = None
+        target_rec: Optional[ComparisonRecord] = None
+        for idx, rec in enumerate(result.results):
+            if rec.result_id == result_id:
+                target_idx = idx
+                target_rec = rec
+                break
+
+        if target_idx is None or target_rec is None:
+            raise NotFoundAppError(
+                message="Comparison record was not found.",
+                code="RESULT_NOT_FOUND",
+            )
+
+        result.results.pop(target_idx)
+        result.summary = self._recompute_summary(result)
+
+        deleted_path = ws_dir / f"{comparison_id}_deleted.json"
+        deleted_entries = (
+            json.loads(deleted_path.read_text(encoding="utf-8"))
+            if deleted_path.exists()
+            else []
+        )
+        deleted_entries = [e for e in deleted_entries if e.get("result_id") != result_id]
+        deleted_entries.append(
+            {
+                "result_id": result_id,
+                "index": target_idx,
+                "record": target_rec.model_dump(mode="json"),
+            }
+        )
+        deleted_path.write_text(json.dumps(deleted_entries), encoding="utf-8")
+
+        result_path = ws_dir / f"{comparison_id}.json"
+        result_path.write_text(
+            json.dumps(result.model_dump(mode="json")),
+            encoding="utf-8",
+        )
+        self._touch_expiration(ws_dir, meta)
+        self._save_meta(ws_dir, meta)
+        self._sync_job_missing_count(comparison_id, result.summary.missing_records)
+
+        return ResultMutationResponse(
+            status="deleted",
+            comparison_id=comparison_id,
+            workspace_id=workspace_id,
+            result_id=result_id,
+            record=target_rec,
+            summary=result.summary,
+        )
+
+    def restore_comparison_result(
+        self, workspace_id: str, comparison_id: str, result_id: str
+    ) -> ResultMutationResponse:
+        """Undo row deletion by restoring the removed ComparisonRecord into persisted results."""
+        self._validate_opaque_id(result_id, "result ID")
+        ws_dir, meta = self._load_workspace(workspace_id)
+        result = self._load_comparison_result(workspace_id, comparison_id)
+
+        deleted_path = ws_dir / f"{comparison_id}_deleted.json"
+        if not deleted_path.exists():
+            raise NotFoundAppError(
+                message="Deleted record buffer was not found for undo.",
+                code="RESULT_NOT_FOUND",
+            )
+
+        deleted_entries = json.loads(deleted_path.read_text(encoding="utf-8"))
+        matched_entry = next(
+            (e for e in deleted_entries if e.get("result_id") == result_id),
+            None,
+        )
+        if matched_entry is None:
+            raise NotFoundAppError(
+                message="Deleted record could not be located for undo.",
+                code="RESULT_NOT_FOUND",
+            )
+
+        restored_rec = ComparisonRecord.model_validate(matched_entry["record"])
+        if all(r.result_id != result_id for r in result.results):
+            insert_idx = max(0, min(int(matched_entry.get("index", len(result.results))), len(result.results)))
+            result.results.insert(insert_idx, restored_rec)
+
+        result.summary = self._recompute_summary(result)
+
+        remaining_entries = [e for e in deleted_entries if e.get("result_id") != result_id]
+        deleted_path.write_text(json.dumps(remaining_entries), encoding="utf-8")
+
+        result_path = ws_dir / f"{comparison_id}.json"
+        result_path.write_text(
+            json.dumps(result.model_dump(mode="json")),
+            encoding="utf-8",
+        )
+        self._touch_expiration(ws_dir, meta)
+        self._save_meta(ws_dir, meta)
+        self._sync_job_missing_count(comparison_id, result.summary.missing_records)
+
+        return ResultMutationResponse(
+            status="restored",
+            comparison_id=comparison_id,
+            workspace_id=workspace_id,
+            result_id=result_id,
+            record=restored_rec,
+            summary=result.summary,
+        )
+
+    def _recompute_summary(self, result: ComparisonResult) -> ComparisonSummary:
+        matched = 0
+        changed = 0
+        missing = 0
+        new = 0
+        dup_rows = 0
+        invalid_a = 0
+        invalid_b = 0
+
+        for rec in result.results:
+            if rec.classification == RecordClassification.MATCHED:
+                matched += 1
+            elif rec.classification == RecordClassification.CHANGED:
+                changed += 1
+            elif rec.classification == RecordClassification.MISSING:
+                missing += 1
+            elif rec.classification == RecordClassification.NEW:
+                new += 1
+            elif rec.classification == RecordClassification.INVALID:
+                if rec.file_a_row is not None:
+                    invalid_a += 1
+                if rec.file_b_row is not None:
+                    invalid_b += 1
+
+            if rec.duplicate_flags.is_duplicate:
+                dup_rows += 1
+
+        return ComparisonSummary(
+            total_file_a_records=result.summary.total_file_a_records,
+            total_file_b_records=result.summary.total_file_b_records,
+            matched_records=matched,
+            changed_records=changed,
+            missing_records=missing,
+            new_records=new,
+            duplicate_groups=result.summary.duplicate_groups,
+            duplicate_rows=dup_rows,
+            invalid_file_a_records=invalid_a,
+            invalid_file_b_records=invalid_b,
+        )
+
     def get_comparison_summary(
         self, workspace_id: str, comparison_id: str
     ) -> ComparisonSummaryResponse:
         """Return summary, configuration, diagnostics, and duplicate groups."""
         result = self._load_comparison_result(workspace_id, comparison_id)
         return self._to_summary_response(result)
+
+    def _query_missing_records(
+        self,
+        result: ComparisonResult,
+        *,
+        search: str = "",
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
+    ) -> List[ComparisonRecord]:
+        """Filter strictly to Missing records in File A, apply search/sort, and compute sequential sl_no."""
+        records = [
+            r
+            for r in result.results
+            if r.classification == RecordClassification.MISSING
+        ]
+        search_term = search.strip().lower()
+        if search_term:
+            records = [
+                r for r in records if self._record_matches_search(r, search_term)
+            ]
+
+        records = self._sort_records(records, sort_by=sort_by, sort_dir=sort_dir)
+        return [
+            rec.model_copy(update={"sl_no": idx + 1})
+            for idx, rec in enumerate(records)
+        ]
+
+    def _sort_records(
+        self,
+        records: List[ComparisonRecord],
+        *,
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
+    ) -> List[ComparisonRecord]:
+        if not sort_by:
+            return list(records)
+        reverse = sort_dir.strip().lower() == "desc"
+        key_name = sort_by.strip()
+
+        def sort_key(rec: ComparisonRecord):
+            if key_name == "file_a_row":
+                return (rec.file_a_row is None, rec.file_a_row or 0)
+            if key_name == "key":
+                return rec.original_key_display.strip().lower()
+            val = (rec.file_a_original or {}).get(key_name, "")
+            return str(val).strip().lower()
+
+        return sorted(records, key=sort_key, reverse=reverse)
 
     def get_comparison_results(
         self,
@@ -561,10 +885,12 @@ class WorkspaceService:
         classification: Optional[str] = None,
         duplicate_only: bool = False,
         search: str = "",
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
         page: int = 1,
         page_size: int = 50,
     ) -> PaginatedComparisonResultsResponse:
-        """Return paginated, filterable ComparisonRecord items."""
+        """Return paginated, filterable, sortable ComparisonRecord items with sequential sl_no."""
         result = self._load_comparison_result(workspace_id, comparison_id)
         records = result.results
         total_items = len(records)
@@ -585,11 +911,18 @@ class WorkspaceService:
                 r for r in records if self._record_matches_search(r, search_term)
             ]
 
+        records = self._sort_records(records, sort_by=sort_by, sort_dir=sort_dir)
+
         filtered_items = len(records)
         total_pages = max(1, (filtered_items + page_size - 1) // page_size)
         safe_page = min(page, total_pages)
         start = (safe_page - 1) * page_size
         end = start + page_size
+
+        numbered_page = [
+            rec.model_copy(update={"sl_no": start + idx + 1})
+            for idx, rec in enumerate(records[start:end])
+        ]
 
         return PaginatedComparisonResultsResponse(
             comparison_id=comparison_id,
@@ -599,7 +932,7 @@ class WorkspaceService:
             total_items=total_items,
             filtered_items=filtered_items,
             total_pages=total_pages,
-            items=records[start:end],
+            items=numbered_page,
         )
 
     def get_comparison_result_detail(
@@ -652,38 +985,57 @@ class WorkspaceService:
         self,
         workspace_id: str,
         comparison_id: str,
-        export_filter: ExportFilter = ExportFilter.ALL,
+        export_filter: ExportFilter = ExportFilter.MISSING,
+        search: str = "",
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
     ) -> tuple[bytes, str]:
-        """Render Excel comparison workbook bytes from persisted comparison results."""
+        """Render Missing Records Excel workbook with sequential SL No. and original File A Row No."""
         result = self._load_comparison_result(workspace_id, comparison_id)
-        payload = self._excel_exporter.export_bytes(result, export_filter)
-        safe_suffix = export_filter.value.lower()
-        filename = f"excelcompare_{comparison_id}_{safe_suffix}.xlsx"
+        missing_records = self._query_missing_records(
+            result, search=search, sort_by=sort_by, sort_dir=sort_dir
+        )
+        payload = self._excel_exporter.export_bytes(
+            result, ExportFilter.MISSING, records_override=missing_records
+        )
+        filename = f"excelcompare_missing_{comparison_id}.xlsx"
         return payload, filename
 
     def export_comparison_pdf(
         self,
         workspace_id: str,
         comparison_id: str,
-        export_filter: ExportFilter = ExportFilter.ALL,
+        export_filter: ExportFilter = ExportFilter.MISSING,
+        search: str = "",
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
     ) -> tuple[bytes, str]:
-        """Render PDF comparison report bytes from persisted comparison results."""
+        """Render Missing Records PDF report with sequential SL No. and original File A Row No."""
         result = self._load_comparison_result(workspace_id, comparison_id)
-        payload = self._pdf_exporter.export_bytes(result, export_filter)
-        safe_suffix = export_filter.value.lower()
-        filename = f"excelcompare_{comparison_id}_{safe_suffix}.pdf"
+        missing_records = self._query_missing_records(
+            result, search=search, sort_by=sort_by, sort_dir=sort_dir
+        )
+        payload = self._pdf_exporter.export_bytes(
+            result, ExportFilter.MISSING, records_override=missing_records
+        )
+        filename = f"excelcompare_missing_{comparison_id}.pdf"
         return payload, filename
 
     def get_print_report_data(
         self,
         workspace_id: str,
         comparison_id: str,
-        export_filter: ExportFilter = ExportFilter.ALL,
-        max_records: int = 1000,
+        export_filter: ExportFilter = ExportFilter.MISSING,
+        max_records: int = 5000,
+        search: str = "",
+        sort_by: Optional[str] = None,
+        sort_dir: str = "asc",
     ) -> PrintReportDataResponse:
-        """Return structured print-ready payload for the browser Print / Save-as-PDF page."""
+        """Return Missing-only print payload with sequential SL No. and original File A Row No."""
         result = self._load_comparison_result(workspace_id, comparison_id)
-        filtered = filter_comparison_records(result.results, export_filter)
+        filtered = self._query_missing_records(
+            result, search=search, sort_by=sort_by, sort_dir=sort_dir
+        )
         truncated = len(filtered) > max_records
         return PrintReportDataResponse(
             title=f"{result.baseline_filename or 'File A'} vs {result.target_filename or 'File B'}",
@@ -737,6 +1089,7 @@ class WorkspaceService:
         if self._session_factory is None:
             return
         try:
+            stored_cfg = {**result.configuration, "workspace_id": result.workspace_id}
             with self._session_factory() as session:
                 job = ComparisonJob(
                     id=result.comparison_id,
@@ -747,7 +1100,7 @@ class WorkspaceService:
                     target_filename=summary_b.original_filename,
                     target_sha256=summary_b.sha256_digest,
                     identifier_mode=config.identifier_mode.value,
-                    config_json=json.dumps(result.configuration),
+                    config_json=json.dumps(stored_cfg),
                     total_baseline_records=result.summary.total_file_a_records,
                     total_target_records=result.summary.total_file_b_records,
                     matched_count=result.summary.matched_records,
@@ -765,6 +1118,55 @@ class WorkspaceService:
                 session.commit()
         except Exception as exc:
             logger.warning("Failed to record ComparisonJob metadata in SQLite: %s", exc)
+
+    def _sync_job_missing_count(self, comparison_id: str, missing_count: int) -> None:
+        if self._session_factory is None:
+            return
+        try:
+            with self._session_factory() as session:
+                job = session.get(ComparisonJob, comparison_id)
+                if job is not None:
+                    job.missing_count = missing_count
+                    session.commit()
+        except Exception as exc:
+            logger.warning("Failed to update ComparisonJob missing_count: %s", exc)
+
+    def get_comparison_history(self, limit: int = 50) -> ComparisonHistoryResponse:
+        """Return chronological list of saved File A vs File B comparisons from SQLite."""
+        if self._session_factory is None:
+            return ComparisonHistoryResponse(items=[])
+        with self._session_factory() as session:
+            jobs = (
+                session.query(ComparisonJob)
+                .order_by(ComparisonJob.created_at.desc())
+                .limit(limit)
+                .all()
+            )
+            items: List[ComparisonHistoryItem] = []
+            for job in jobs:
+                ws_id: Optional[str] = None
+                try:
+                    cfg_obj = json.loads(job.config_json or "{}")
+                    if isinstance(cfg_obj, dict):
+                        raw_ws = cfg_obj.get("workspace_id")
+                        if isinstance(raw_ws, str):
+                            ws_id = raw_ws
+                except Exception:
+                    pass
+                items.append(
+                    ComparisonHistoryItem(
+                        comparison_id=job.id,
+                        workspace_id=ws_id,
+                        compared_at=job.completed_at or job.created_at,
+                        file_a_filename=job.baseline_filename,
+                        file_b_filename=job.target_filename,
+                        total_file_a_records=job.total_baseline_records,
+                        total_file_b_records=job.total_target_records,
+                        found_in_both_count=job.matched_count + job.changed_count,
+                        missing_records_count=job.missing_count,
+                    )
+                )
+            return ComparisonHistoryResponse(items=items)
 
     def _validate_opaque_id(self, value: str, label: str) -> None:
         if not _OPAQUE_ID_RE.match(value):
@@ -804,6 +1206,16 @@ class WorkspaceService:
             message="Workbook was not found in this workspace.",
             code="WORKBOOK_NOT_FOUND",
         )
+
+    def _resolve_preferred_sheet(
+        self, workbook: StagedWorkbookSummary, requested_sheet: Optional[str]
+    ) -> WorksheetSummary:
+        if requested_sheet:
+            return self._resolve_sheet_summary(workbook, requested_sheet)
+        for sheet in workbook.sheets:
+            if not sheet.is_empty:
+                return sheet
+        return self._resolve_sheet_summary(workbook, None)
 
     def _resolve_sheet_summary(
         self, workbook: StagedWorkbookSummary, requested_sheet: Optional[str]

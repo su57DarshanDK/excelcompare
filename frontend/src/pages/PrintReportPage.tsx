@@ -1,13 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Loader2, Printer } from 'lucide-react';
 import { BrandMark } from '../assets/brandLogo';
 import { Button } from '../components/ui/Button';
 import { getPrintReportData } from '../services/workspaceService';
-import type {
-  ClassificationFilter,
-  PrintReportDataResponse,
-} from '../types/api';
+import type { PrintReportDataResponse } from '../types/api';
 import { formatUtcTimestamp } from '../utils/formatters';
 
 export function PrintReportPage() {
@@ -15,9 +12,9 @@ export function PrintReportPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
 
-  const scope =
-    (searchParams.get('classification')?.toUpperCase() as ClassificationFilter) ||
-    'ALL';
+  const search = searchParams.get('search') || '';
+  const sortBy = searchParams.get('sortBy') || undefined;
+  const sortDir = (searchParams.get('sortDir') as 'asc' | 'desc') || 'asc';
 
   const [report, setReport] = useState<PrintReportDataResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -29,7 +26,12 @@ export function PrintReportPage() {
     setLoading(true);
     setError(null);
 
-    getPrintReportData(workspaceId, comparisonId, scope)
+    getPrintReportData(workspaceId, comparisonId, {
+      classification: 'MISSING',
+      search: search || undefined,
+      sortBy,
+      sortDir,
+    })
       .then((res) => {
         if (!cancelled) setReport(res);
       })
@@ -47,14 +49,38 @@ export function PrintReportPage() {
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, comparisonId, scope]);
+  }, [workspaceId, comparisonId, search, sortBy, sortDir]);
+
+  const idColumn = useMemo(() => {
+    const idCols = report?.configuration?.identifier_columns;
+    return Array.isArray(idCols) && idCols.length > 0 ? String(idCols[0]) : '';
+  }, [report]);
+
+  const orderedCols = useMemo(() => {
+    if (!report) return [];
+    const raw: string[] = [];
+    const seen = new Set<string>();
+    for (const rec of report.records) {
+      if (!rec.file_a_original) continue;
+      for (const k of Object.keys(rec.file_a_original)) {
+        if (!seen.has(k)) {
+          seen.add(k);
+          raw.push(k);
+        }
+      }
+    }
+    if (idColumn && seen.has(idColumn)) {
+      return [idColumn, ...raw.filter((c) => c !== idColumn)];
+    }
+    return raw.length > 0 ? raw : idColumn ? [idColumn] : [];
+  }, [report, idColumn]);
 
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-white text-zinc-900">
         <div className="inline-flex items-center gap-2 text-sm font-medium">
           <Loader2 className="h-4 w-4 animate-spin text-red-600" />
-          Preparing print-ready audit report...
+          Preparing Missing Records print report...
         </div>
       </div>
     );
@@ -67,25 +93,19 @@ export function PrintReportPage() {
         <Button
           variant="outline"
           className="mt-4 no-print"
-          onClick={() => navigate(`/workspaces/${workspaceId}/comparisons/${comparisonId}`)}
+          onClick={() => navigate('/compare')}
           icon={<ArrowLeft className="h-4 w-4" />}
         >
-          Back to Comparison Results
+          Back to Compare Files
         </Button>
       </div>
     );
   }
 
-  const changedRecords = report.records.filter(
-    (r) => r.classification === 'CHANGED'
-  );
-  const otherRecords = report.records.filter(
-    (r) => r.classification !== 'CHANGED'
-  );
+  const foundInBoth = report.summary.matched_records + report.summary.changed_records;
 
   return (
     <div className="min-h-screen bg-zinc-100 text-zinc-950 print:bg-white">
-      {/* Screen-only Action Bar */}
       <div className="no-print sticky top-0 z-30 border-b border-zinc-200 bg-white/95 px-6 py-3 backdrop-blur-sm">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -93,15 +113,13 @@ export function PrintReportPage() {
               type="button"
               variant="outline"
               size="sm"
-              onClick={() =>
-                navigate(`/workspaces/${workspaceId}/comparisons/${comparisonId}`)
-              }
+              onClick={() => navigate('/compare')}
               icon={<ArrowLeft className="h-3.5 w-3.5" />}
             >
-              Back to Results
+              Back to Compare Files
             </Button>
             <span className="text-xs text-zinc-500">
-              A4 Landscape Print Layout · Scope: <strong>{report.classification_filter}</strong>
+              A4 Landscape Print · Missing Records from File A ({report.records.length.toLocaleString()})
             </span>
           </div>
           <Button
@@ -115,190 +133,111 @@ export function PrintReportPage() {
         </div>
       </div>
 
-      {/* Printable Report Sheet */}
-      <div className="print-container mx-auto my-6 max-w-6xl space-y-6 rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm print:my-0 print:rounded-none print:border-0 print:p-0 print:shadow-none">
-        {/* Report Header */}
+      <div className="print-container mx-auto my-6 max-w-6xl space-y-5 rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm print:my-0 print:rounded-none print:border-0 print:p-0 print:shadow-none">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b-2 border-zinc-900 pb-4">
           <div className="flex items-center gap-3">
             <BrandMark className="h-9 w-9" />
             <div>
               <h1 className="font-display text-xl font-bold tracking-tight text-zinc-950">
-                EXCELCOMPARE — Audit Comparison Report
+                EXCELCOMPARE — Missing Records Report
               </h1>
               <p className="text-xs text-zinc-600">
-                {report.baseline_filename || 'File A'} vs{' '}
+                File A (Master): {report.baseline_filename || 'File A'} · File B (Secondary):{' '}
                 {report.target_filename || 'File B'}
+                {idColumn ? ` · Matching column: ${idColumn}` : ''}
               </p>
             </div>
           </div>
 
           <div className="text-right font-mono text-[11px] text-zinc-600">
-            <p>Comparison ID: {report.comparison_id}</p>
-            <p>Executed: {formatUtcTimestamp(report.comparison_created_at)}</p>
+            <p>Compared: {formatUtcTimestamp(report.comparison_created_at)}</p>
             <p>Printed: {formatUtcTimestamp(report.generated_at)}</p>
-            <p>Algorithm: v{report.algorithm_version} · Filter: {report.classification_filter}</p>
           </div>
         </div>
 
-        {/* Executive Summary */}
         <section className="print-card rounded-xl border border-zinc-200 p-4">
-          <h2 className="mb-3 font-display text-sm font-bold uppercase tracking-wider text-red-700">
-            1. Executive Summary Counts
-          </h2>
-          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
             <div>
-              <span className="text-zinc-500">File A / File B Rows</span>
+              <span className="text-zinc-500">Total Records in File A</span>
               <p className="font-mono text-base font-bold">
-                {report.summary.total_file_a_records} / {report.summary.total_file_b_records}
+                {report.summary.total_file_a_records.toLocaleString()}
               </p>
             </div>
             <div>
-              <span className="text-zinc-500">Matched</span>
+              <span className="text-zinc-500">Total Records in File B</span>
+              <p className="font-mono text-base font-bold">
+                {report.summary.total_file_b_records.toLocaleString()}
+              </p>
+            </div>
+            <div>
+              <span className="text-zinc-500">Found in Both Files</span>
               <p className="font-mono text-base font-bold text-emerald-700">
-                {report.summary.matched_records}
+                {foundInBoth.toLocaleString()}
               </p>
             </div>
             <div>
-              <span className="text-zinc-500">Changed</span>
-              <p className="font-mono text-base font-bold text-amber-700">
-                {report.summary.changed_records}
-              </p>
-            </div>
-            <div>
-              <span className="text-zinc-500">Missing / New</span>
+              <span className="text-zinc-500">Missing from File B</span>
               <p className="font-mono text-base font-bold text-red-700">
-                {report.summary.missing_records} / {report.summary.new_records}
-              </p>
-            </div>
-            <div>
-              <span className="text-zinc-500">Dup Groups / Invalid</span>
-              <p className="font-mono text-base font-bold">
-                {report.summary.duplicate_groups} /{' '}
-                {report.summary.invalid_file_a_records + report.summary.invalid_file_b_records}
+                {report.records.length.toLocaleString()}
               </p>
             </div>
           </div>
         </section>
 
-        {/* Configuration Snapshot */}
-        <section className="print-card rounded-xl border border-zinc-200 p-4 text-xs">
+        <section>
           <h2 className="mb-2 font-display text-sm font-bold uppercase tracking-wider text-red-700">
-            2. Configuration Snapshot &amp; Audit Provenance
+            Missing Records ({report.records.length.toLocaleString()})
           </h2>
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-            <p>
-              <strong>Enabled Comparison Fields:</strong>{' '}
-              <span className="font-mono">
-                {report.enabled_comparison_fields.join(', ') || 'None'}
-              </span>
+          {report.records.length === 0 ? (
+            <p className="text-xs text-zinc-500">
+              No missing records found. Every File A record exists in File B.
             </p>
-            <p>
-              <strong>Disabled Fields (Audit Only):</strong>{' '}
-              <span className="font-mono">
-                {report.disabled_comparison_fields.join(', ') || 'None'}
-              </span>
-            </p>
-            <p className="sm:col-span-2 text-zinc-600">
-              <strong>Normalization Rules:</strong>{' '}
-              {report.diagnostics.normalization_rules_applied.join(', ')}
-            </p>
-          </div>
-        </section>
-
-        {/* Changed Records Side-by-Side */}
-        {changedRecords.length > 0 && (
-          <section>
-            <h2 className="mb-2 font-display text-sm font-bold uppercase tracking-wider text-red-700">
-              3. Changed Records ({changedRecords.length})
-            </h2>
+          ) : (
             <table className="w-full border-collapse text-left text-[11px]">
               <thead>
                 <tr className="bg-zinc-900 text-white">
-                  <th className="border border-zinc-300 px-2.5 py-2">Key</th>
-                  <th className="border border-zinc-300 px-2.5 py-2">Rows (A/B)</th>
-                  <th className="border border-zinc-300 px-2.5 py-2">Field</th>
-                  <th className="border border-zinc-300 px-2.5 py-2">Previous (File A)</th>
-                  <th className="border border-zinc-300 px-2.5 py-2">Current (File B)</th>
+                  <th className="border border-zinc-300 px-2.5 py-2 text-right">SL No.</th>
+                  <th className="border border-zinc-300 px-2.5 py-2 text-right">File A Row No.</th>
+                  {orderedCols.map((col) => (
+                    <th key={col} className="border border-zinc-300 px-2.5 py-2">
+                      {col}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {changedRecords.flatMap((rec) =>
-                  rec.field_differences.map((diff, idx) => (
-                    <tr key={`${rec.result_id}-${idx}`}>
-                      <td className="border border-zinc-300 px-2.5 py-1.5 font-mono font-semibold">
-                        {rec.original_key_display}
+                {report.records.map((rec, idx) => {
+                  const slNo = rec.sl_no ?? idx + 1;
+                  const orig = rec.file_a_original || {};
+                  return (
+                    <tr key={rec.result_id}>
+                      <td className="border border-zinc-300 px-2.5 py-1.5 text-right font-mono font-semibold">
+                        {slNo}
                       </td>
-                      <td className="border border-zinc-300 px-2.5 py-1.5 font-mono">
-                        {rec.file_a_row || '-'} / {rec.file_b_row || '-'}
+                      <td className="border border-zinc-300 px-2.5 py-1.5 text-right font-mono font-semibold">
+                        {rec.file_a_row ?? '—'}
                       </td>
-                      <td className="border border-zinc-300 px-2.5 py-1.5 font-semibold">
-                        {diff.field_name}
-                      </td>
-                      <td className="border border-zinc-300 bg-red-50/70 px-2.5 py-1.5 font-mono">
-                        {diff.previous_value || '<empty>'}
-                      </td>
-                      <td className="border border-zinc-300 bg-emerald-50/70 px-2.5 py-1.5 font-mono">
-                        {diff.current_value || '<empty>'}
-                      </td>
+                      {orderedCols.map((col, cIdx) => (
+                        <td
+                          key={`${rec.result_id}-${col}`}
+                          className={
+                            cIdx === 0
+                              ? 'border border-zinc-300 px-2.5 py-1.5 font-mono font-semibold'
+                              : 'border border-zinc-300 px-2.5 py-1.5'
+                          }
+                        >
+                          {orig[col] !== undefined && orig[col] !== ''
+                            ? orig[col]
+                            : '—'}
+                        </td>
+                      ))}
                     </tr>
-                  ))
-                )}
+                  );
+                })}
               </tbody>
             </table>
-          </section>
-        )}
-
-        {/* Missing / New / Matched / Invalid Table */}
-        {otherRecords.length > 0 && (
-          <section className={changedRecords.length > 0 ? 'print-page-break' : ''}>
-            <h2 className="mb-2 font-display text-sm font-bold uppercase tracking-wider text-red-700">
-              {changedRecords.length > 0 ? '4.' : '3.'} Audit Records ({otherRecords.length})
-            </h2>
-            <table className="w-full border-collapse text-left text-[11px]">
-              <thead>
-                <tr className="bg-zinc-900 text-white">
-                  <th className="border border-zinc-300 px-2.5 py-2">Status</th>
-                  <th className="border border-zinc-300 px-2.5 py-2">Key</th>
-                  <th className="border border-zinc-300 px-2.5 py-2">File A Row</th>
-                  <th className="border border-zinc-300 px-2.5 py-2">File B Row</th>
-                  <th className="border border-zinc-300 px-2.5 py-2">Duplicate</th>
-                  <th className="border border-zinc-300 px-2.5 py-2">Audit Reason</th>
-                </tr>
-              </thead>
-              <tbody>
-                {otherRecords.map((rec) => (
-                  <tr key={rec.result_id}>
-                    <td className="border border-zinc-300 px-2.5 py-1.5 font-semibold">
-                      {rec.classification}
-                    </td>
-                    <td className="border border-zinc-300 px-2.5 py-1.5 font-mono">
-                      {rec.original_key_display || '<blank>'}
-                    </td>
-                    <td className="border border-zinc-300 px-2.5 py-1.5 font-mono">
-                      {rec.file_a_row ?? '—'}
-                    </td>
-                    <td className="border border-zinc-300 px-2.5 py-1.5 font-mono">
-                      {rec.file_b_row ?? '—'}
-                    </td>
-                    <td className="border border-zinc-300 px-2.5 py-1.5">
-                      {rec.duplicate_flags.is_duplicate ? 'Yes' : 'No'}
-                    </td>
-                    <td className="border border-zinc-300 px-2.5 py-1.5">
-                      {rec.reason}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-        )}
-
-        {report.truncated && (
-          <p className="text-[11px] italic text-zinc-500">
-            Showing first {report.records.length.toLocaleString()} of{' '}
-            {report.total_matching_records.toLocaleString()} matching records for browser printing. Download the Excel (.xlsx) report for the complete dataset.
-          </p>
-        )}
+          )}
+        </section>
       </div>
     </div>
   );
