@@ -1,19 +1,18 @@
 # EXCELCOMPARE
 
-**Enterprise Excel Period Comparison, Audit & Reporting Platform**
+**Enterprise One-Way Master-to-Secondary Excel Reconciliation Platform**
 
-EXCELCOMPARE compares two Excel workbooks representing different reporting periods (for example, November vs. December) to accurately identify missing records, newly added records, matched records, duplicate identifiers, blank/invalid identifiers, and field-level value changes — without ever modifying or publicly exposing the original uploaded files.
-
-> **Current Stage:** Phase 1 — Project Foundation, Architecture & Initial Setup
+EXCELCOMPARE compares a **File A (Main / Master)** workbook against a **File B (Secondary)** workbook (`.xlsx`, binary BIFF `.xls`, or HTML-table `.xls` exports), identifies every record in File A that is missing from File B, displays sequential **`SL No.`** alongside immutable **`File A Row No.`**, supports complete row & column deletion with immediate Undo, tracks **Comparison History**, and exports Excel, PDF, and Print reports — without ever modifying or publicly exposing original uploaded Excel workbooks.
 
 ---
 
 ## Technology Stack
 
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Recharts, Lucide React
-- **Backend:** Python, FastAPI, Pydantic Settings, SQLAlchemy, Pandas, OpenPyXL, xlrd
-- **Database:** SQLite
-- **Reporting (Target Architecture):** OpenPyXL (Excel), ReportLab (PDF), CSS Print Stylesheet
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Three.js (`TubeCursorScene`), Canvas 2D (`KineticGrid`), Lucide React
+- **Backend:** Python, FastAPI, Pydantic Settings, SQLAlchemy, OpenPyXL, xlrd, ReportLab
+- **Database:** SQLite (local development) / PostgreSQL via Vercel Marketplace (production)
+- **Private File Storage:** Local isolated temp directory (dev) / Private Vercel Blob (`access="private"`, production)
+- **Single-Platform Deployment:** Vercel (Static Vite SPA + Python FastAPI Serverless Functions + Private Vercel Blob)
 
 ---
 
@@ -21,40 +20,38 @@ EXCELCOMPARE compares two Excel workbooks representing different reporting perio
 
 ```text
 ExcelCompare/
+├── api/
+│   ├── index.py                  # Vercel Python FastAPI ASGI entrypoint
+│   └── blob_upload.mjs           # Vercel Blob private direct-upload token handler (>4 MB files)
 ├── frontend/
-│   ├── src/
-│   │   ├── assets/         # Brand SVG marks and visual assets
-│   │   ├── components/     # Feature components and ui/ primitives
-│   │   ├── hooks/          # Theme and backend health hooks
-│   │   ├── layouts/        # Responsive SaaS sidebar & header layout
-│   │   ├── pages/          # Dashboard, New Comparison, History, Reports, Settings
-│   │   ├── services/       # Typed API client and health service
-│   │   ├── styles/         # Tailwind base styles & print stylesheet
-│   │   ├── types/          # Shared TypeScript API/domain contracts
-│   │   ├── utils/          # Formatting and class utilities
-│   │   ├── App.tsx
-│   │   └── main.tsx
-│   └── package.json
+│   └── src/
+│       ├── assets/               # Brand mark SVG
+│       ├── components/           # KineticGrid, TubeCursorScene, WorkbookDropzone, MissingRecordsView, ui/
+│       ├── hooks/                # Theme & backend health hooks
+│       ├── layouts/              # Responsive 3-item Pearl Platinum sidebar & shell
+│       ├── pages/                # Dashboard, Compare Files, Comparison History, Print Report
+│       └── services/             # Typed /api HTTP client & private Blob upload integration
 ├── backend/
 │   ├── app/
-│   │   ├── api/            # FastAPI routers and /api/health endpoint
-│   │   ├── comparison/     # Phase 2 comparison engine protocol & contracts
-│   │   ├── core/           # Config, logging, exceptions, upload security
-│   │   ├── database/       # SQLite engine, session factory, health checks
-│   │   ├── exporters/      # Excel & PDF exporter boundaries
-│   │   ├── models/         # SQLAlchemy ORM metadata models
-│   │   ├── schemas/        # Pydantic request/response & error envelopes
-│   │   ├── services/       # Immutable file-processing boundary service
-│   │   └── main.py         # FastAPI app factory & lifespan
-│   ├── tests/              # Pytest suite (health, init, config, security)
-│   └── requirements.txt
+│   │   ├── api/                  # FastAPI routers (/api/health, /api/workspaces/*, /api/comparisons/history)
+│   │   ├── comparison/           # Key normalization, auto-matcher & comparison orchestrator
+│   │   ├── core/                 # Config, logging, exceptions, signature security
+│   │   ├── database/             # SQLite + PostgreSQL engine, session factory, health checks
+│   │   ├── exporters/            # OpenPyXL (.xlsx) & ReportLab (.pdf) exporters
+│   │   ├── models/               # ComparisonJob, WorkspaceSession, ComparisonArtifact ORM models
+│   │   ├── schemas/              # Pydantic request/response contracts
+│   │   ├── services/             # File boundary, workbook reader & persistent workspace manager
+│   │   └── storage/              # Private Vercel Blob & local temp storage abstractions
+│   └── tests/                    # Pytest suite
 ├── docs/
+│   ├── VERCEL_DEPLOYMENT.md      # Single-project Vercel deployment & Marketplace setup guide
 │   ├── ARCHITECTURE.md
 │   ├── API_SPECIFICATION.md
 │   ├── COMPARISON_LOGIC.md
 │   └── DEVELOPMENT_ROADMAP.md
-├── .gitignore
-└── README.md
+├── vercel.json                   # Build config, Python/Node functions, /api/* & SPA rewrites
+├── requirements.txt              # Lean Vercel production Python dependencies
+└── package.json                  # Root Node dependencies (@vercel/blob)
 ```
 
 ---
@@ -83,11 +80,11 @@ copy .env.example .env
 npm run dev
 ```
 
-Frontend UI: `http://127.0.0.1:5173` (or `http://localhost:5173`)
+Frontend UI: `http://127.0.0.1:5173`
 
 ---
 
-## Running Tests
+## Running Tests & Builds
 
 ### Backend
 
@@ -107,9 +104,6 @@ npm run build
 
 ---
 
-## Documentation
+## Deploying to Vercel
 
-- [System Architecture](docs/ARCHITECTURE.md)
-- [API Specification](docs/API_SPECIFICATION.md)
-- [Comparison Logic Specification](docs/COMPARISON_LOGIC.md)
-- [Development Roadmap](docs/DEVELOPMENT_ROADMAP.md)
+See the step-by-step single-project guide in [Vercel Deployment Guide](docs/VERCEL_DEPLOYMENT.md).

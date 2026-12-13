@@ -203,3 +203,12 @@ class WorkbookDeleteResponse(BaseModel):
     workspace_id: str
     workbook_id: str
     slot: WorkbookSlot
+
+
+class RegisterBlobWorkbookRequest(BaseModel):
+    """Payload used when registering a workbook uploaded directly to private Vercel Blob."""
+
+    slot: WorkbookSlot
+    blob_url: str = Field(..., min_length=12, max_length=1024)
+    original_filename: str = Field(..., min_length=1, max_length=255)
+    size_bytes: int | None = Field(default=None, ge=1)

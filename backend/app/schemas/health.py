@@ -7,10 +7,24 @@ from pydantic import BaseModel, Field
 
 
 class DatabaseHealth(BaseModel):
-    """SQLite database connectivity status."""
+    """Database connectivity status."""
 
     status: str = Field(..., description="Database health state (connected/error).")
-    engine: str = Field(..., description="Database dialect (sqlite).")
+    engine: str = Field(..., description="Database dialect (sqlite or postgresql).")
+
+
+class StorageHealth(BaseModel):
+    """Private file storage runtime metadata."""
+
+    mode: str = Field(..., description="Storage backend mode (vercel_blob or local_temp).")
+    direct_upload_enabled: bool = Field(
+        default=False,
+        description="Whether >4MB files use private direct-to-Blob upload on Vercel.",
+    )
+    direct_upload_threshold_mb: int = Field(
+        default=4,
+        description="Threshold above which client uploads use direct-to-Blob.",
+    )
 
 
 class UploadPolicySummary(BaseModel):
@@ -44,3 +58,4 @@ class HealthResponse(BaseModel):
     timestamp: datetime = Field(..., description="Current UTC server timestamp.")
     database: DatabaseHealth
     upload_policy: UploadPolicySummary
+    storage: StorageHealth | None = None

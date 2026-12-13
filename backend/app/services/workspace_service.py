@@ -17,6 +17,7 @@ from app.comparison.auto_matcher import resolve_auto_match_plan
 from app.comparison.comparison_orchestrator import ComparisonOrchestrator
 from app.core.config import Settings
 from app.core.exceptions import (
+    FileSecurityError,
     NotFoundAppError,
     ValidationAppError,
     WorkspaceExpiredError,
@@ -24,6 +25,7 @@ from app.core.exceptions import (
 from app.core.security import (
     build_upload_failure_diagnostics,
     cleanup_expired_temp_files,
+    secure_temp_workspace,
 )
 from app.exporters.excel_exporter import (
     ExcelComparisonExporter,
@@ -31,6 +33,7 @@ from app.exporters.excel_exporter import (
 )
 from app.exporters.pdf_exporter import PdfComparisonExporter
 from app.models.comparison_job import ComparisonJob
+from app.models.workspace_state import ComparisonArtifact, WorkspaceSession
 from app.schemas.common import ErrorDetail
 from app.schemas.comparison import (
     AutoCompareRequest,
@@ -64,15 +67,28 @@ from app.schemas.workspace import (
 )
 from app.services.file_service import FileProcessingBoundaryService
 from app.services.workbook_service import WorkbookService
+from app.storage.blob_storage import (
+    BlobStorageBackend,
+    create_blob_storage_backend,
+    validate_vercel_private_blob_url,
+)
 
 logger = logging.getLogger(__name__)
 
 _OPAQUE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 
 
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
 class _StoredWorkbookRecord(BaseModel):
     summary: StagedWorkbookSummary
     staged_filename: str
+    storage_ref: Optional[str] = None
+    storage_mode: Optional[str] = None
 
 
 class _WorkspaceMetadata(BaseModel):
@@ -100,6 +116,7 @@ class WorkspaceService:
         session_factory: Optional[sessionmaker[Session]] = None,
         excel_exporter: Optional[ExcelComparisonExporter] = None,
         pdf_exporter: Optional[PdfComparisonExporter] = None,
+        blob_storage: Optional[BlobStorageBackend] = None,
     ) -> None:
         self._settings = settings
         self._file_service = file_service
@@ -108,20 +125,26 @@ class WorkspaceService:
         self._session_factory = session_factory
         self._excel_exporter = excel_exporter or ExcelComparisonExporter()
         self._pdf_exporter = pdf_exporter or PdfComparisonExporter()
+        self._blob_storage = blob_storage or create_blob_storage_backend(
+            base_temp_dir=settings.resolved_temp_dir,
+            blob_read_write_token=settings.blob_read_write_token,
+        )
 
     def create_workspace(self) -> WorkspaceCreateResponse:
-        """Provision a fresh isolated workspace directory with TTL expiration."""
+        """Provision a fresh isolated workspace backed by DB persistence + private storage."""
         base_dir = self._settings.resolved_temp_dir
         base_dir.mkdir(parents=True, exist_ok=True)
         cleanup_expired_temp_files(base_dir, self._settings.temp_file_ttl_seconds)
+        self._cleanup_expired_db_workspaces()
 
         workspace_id = f"ws_{uuid.uuid4().hex[:16]}"
         ws_dir = base_dir / workspace_id
-        ws_dir.mkdir(parents=True, exist_ok=False)
-        try:
-            os.chmod(ws_dir, 0o700)
-        except OSError:
-            pass
+        if self._blob_storage.mode == "local_temp":
+            ws_dir.mkdir(parents=True, exist_ok=False)
+            try:
+                os.chmod(ws_dir, 0o700)
+            except OSError:
+                pass
 
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=self._settings.temp_file_ttl_seconds)
@@ -132,7 +155,12 @@ class WorkspaceService:
             expires_at=expires_at,
         )
         self._save_meta(ws_dir, meta)
-        logger.info("Created opaque workspace %s (ttl=%ds)", workspace_id, self._settings.temp_file_ttl_seconds)
+        logger.info(
+            "Created opaque workspace %s (ttl=%ds, storage=%s)",
+            workspace_id,
+            self._settings.temp_file_ttl_seconds,
+            self._blob_storage.mode,
+        )
 
         return WorkspaceCreateResponse(
             workspace_id=workspace_id,
@@ -148,19 +176,21 @@ class WorkspaceService:
         filename: str,
         content: bytes,
     ) -> StagedWorkbookSummary:
-        """Validate, stage, and inspect a workbook uploaded into file_a or file_b."""
+        """Validate, stage privately, and inspect a workbook uploaded into file_a or file_b."""
         ws_dir, meta = self._load_workspace(workspace_id)
         payload = self._file_service.validate_upload(filename, content)
 
         workbook_id = f"wb_{uuid.uuid4().hex[:16]}"
         staged_filename = f"{workbook_id}{payload.file_extension}"
-        staged_path = ws_dir / staged_filename
-        staged_path.write_bytes(payload.content)
+        object_pathname = f"{workspace_id}/{staged_filename}"
 
         try:
-            sheets = self._workbook_service.inspect_workbook(
-                staged_path, payload.extension
-            )
+            with secure_temp_workspace(self._settings.resolved_temp_dir) as tmp_dir:
+                inspect_path = tmp_dir / staged_filename
+                inspect_path.write_bytes(payload.content)
+                sheets = self._workbook_service.inspect_workbook(
+                    inspect_path, payload.extension
+                )
         except Exception as exc:
             diag = build_upload_failure_diagnostics(
                 filename=payload.safe_filename,
@@ -169,14 +199,23 @@ class WorkspaceService:
                 exc=exc,
             )
             logger.warning("Workbook inspection failed diagnostics=%s", diag)
-            staged_path.unlink(missing_ok=True)
             raise
+
+        content_type = (
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            if payload.extension == ".xlsx"
+            else "application/vnd.ms-excel"
+        )
+        stored_blob = self._blob_storage.put_bytes(
+            pathname=object_pathname,
+            content=payload.content,
+            content_type=content_type,
+        )
 
         # Remove previous staged workbook if replacing an existing slot
         previous = meta.workbooks.get(slot.value)
         if previous is not None:
-            old_path = ws_dir / previous.staged_filename
-            old_path.unlink(missing_ok=True)
+            self._delete_workbook_blob(workspace_id, previous)
 
         workbook_warnings: List[str] = list(payload.warnings)
         if not sheets:
@@ -203,12 +242,45 @@ class WorkspaceService:
         meta.workbooks[slot.value] = _StoredWorkbookRecord(
             summary=summary,
             staged_filename=staged_filename,
+            storage_ref=stored_blob.storage_ref,
+            storage_mode=stored_blob.mode,
         )
         # Invalidate prior configuration when a workbook changes
         meta.configuration = None
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
 
+        return summary
+
+    def upload_workbook_from_blob(
+        self,
+        workspace_id: str,
+        slot: WorkbookSlot,
+        blob_url: str,
+        filename: str,
+        expected_size: Optional[int] = None,
+    ) -> StagedWorkbookSummary:
+        """Fetch a client-uploaded private Vercel Blob, validate it, and stage cleanly."""
+        self._load_workspace(workspace_id)
+        validated_url = validate_vercel_private_blob_url(blob_url)
+        if expected_size is not None and expected_size > self._settings.max_upload_size_bytes:
+            self._blob_storage.delete(validated_url)
+            raise FileSecurityError(
+                f"Uploaded workbook exceeds maximum allowed size of {self._settings.max_upload_size_mb} MB.",
+                code="FILE_TOO_LARGE",
+            )
+
+        content = self._blob_storage.get_bytes(validated_url)
+        try:
+            summary = self.upload_workbook(
+                workspace_id=workspace_id,
+                slot=slot,
+                filename=filename,
+                content=content,
+            )
+        finally:
+            # Clean up temporary direct-upload staging blob so only the canonical workspace copy remains.
+            self._blob_storage.delete(validated_url)
         return summary
 
     def get_workspace_workbooks(self, workspace_id: str) -> WorkspaceWorkbooksResponse:
@@ -251,22 +323,18 @@ class WorkspaceService:
     ) -> WorksheetPreviewResponse:
         """Return a paginated slice of real Excel records from the staged workbook."""
         ws_dir, meta, record = self._find_workbook(workspace_id, workbook_id)
-        staged_path = ws_dir / record.staged_filename
-        if not staged_path.exists():
-            raise NotFoundAppError(
-                message="Staged workbook could not be located in workspace.",
-                code="WORKBOOK_NOT_FOUND",
-            )
-
-        summary, rows, total_records, filtered_records = (
-            self._workbook_service.get_sheet_preview(
+        ext = record.summary.detected_format or record.summary.extension
+        summary, rows, total_records, filtered_records = self._with_materialized_workbook(
+            workspace_id=workspace_id,
+            record=record,
+            processor=lambda staged_path: self._workbook_service.get_sheet_preview(
                 file_path=staged_path,
-                extension=record.summary.detected_format or record.summary.extension,
+                extension=ext,
                 sheet_name=sheet_name,
                 page=page,
                 page_size=page_size,
                 search=search,
-            )
+            ),
         )
         total_pages = max(1, (filtered_records + page_size - 1) // page_size)
         self._touch_expiration(ws_dir, meta)
@@ -477,11 +545,10 @@ class WorkspaceService:
     def delete_workbook(
         self, workspace_id: str, workbook_id: str
     ) -> WorkbookDeleteResponse:
-        """Remove a staged workbook from the workspace and delete its temp file."""
+        """Remove a staged workbook from the workspace and delete its private blob."""
         ws_dir, meta, record = self._find_workbook(workspace_id, workbook_id)
         slot = record.summary.slot
-        staged_path = ws_dir / record.staged_filename
-        staged_path.unlink(missing_ok=True)
+        self._delete_workbook_blob(workspace_id, record)
 
         meta.workbooks[slot.value] = None
         meta.configuration = None
@@ -516,22 +583,22 @@ class WorkspaceService:
                 code="CONFIGURATION_REQUIRED",
             )
 
-        path_a = ws_dir / rec_a.staged_filename
-        path_b = ws_dir / rec_b.staged_filename
-        if not path_a.exists() or not path_b.exists():
-            raise NotFoundAppError(
-                message="Staged workbook files could not be located in workspace.",
-                code="WORKBOOK_NOT_FOUND",
-            )
-
         fmt_a = rec_a.summary.detected_format or rec_a.summary.extension
         fmt_b = rec_b.summary.detected_format or rec_b.summary.extension
 
-        _sum_a, rows_a = self._workbook_service.read_sheet_rows(
-            path_a, fmt_a, meta.configuration.file_a_sheet
+        _sum_a, rows_a = self._with_materialized_workbook(
+            workspace_id=workspace_id,
+            record=rec_a,
+            processor=lambda p: self._workbook_service.read_sheet_rows(
+                p, fmt_a, meta.configuration.file_a_sheet
+            ),
         )
-        _sum_b, rows_b = self._workbook_service.read_sheet_rows(
-            path_b, fmt_b, meta.configuration.file_b_sheet
+        _sum_b, rows_b = self._with_materialized_workbook(
+            workspace_id=workspace_id,
+            record=rec_b,
+            processor=lambda p: self._workbook_service.read_sheet_rows(
+                p, fmt_b, meta.configuration.file_b_sheet
+            ),
         )
 
         result = self._orchestrator.run(
@@ -544,10 +611,11 @@ class WorkspaceService:
             target_filename=rec_b.summary.original_filename,
         )
 
-        result_path = ws_dir / f"{result.comparison_id}.json"
-        result_path.write_text(
-            json.dumps(result.model_dump(mode="json")),
-            encoding="utf-8",
+        self._save_comparison_state(
+            workspace_id=workspace_id,
+            result=result,
+            deleted_rows=[],
+            deleted_columns=[],
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
@@ -569,14 +637,6 @@ class WorkspaceService:
                 code="MISSING_WORKBOOKS",
             )
 
-        path_a = ws_dir / rec_a.staged_filename
-        path_b = ws_dir / rec_b.staged_filename
-        if not path_a.exists() or not path_b.exists():
-            raise NotFoundAppError(
-                message="Uploaded workbook files could not be located in workspace.",
-                code="WORKBOOK_NOT_FOUND",
-            )
-
         sheet_a_summary = self._resolve_preferred_sheet(
             rec_a.summary, payload.file_a_sheet
         )
@@ -593,11 +653,19 @@ class WorkspaceService:
         fmt_a = rec_a.summary.detected_format or rec_a.summary.extension
         fmt_b = rec_b.summary.detected_format or rec_b.summary.extension
 
-        _, rows_a = self._workbook_service.read_sheet_rows(
-            path_a, fmt_a, sheet_a_summary.name
+        _, rows_a = self._with_materialized_workbook(
+            workspace_id=workspace_id,
+            record=rec_a,
+            processor=lambda p: self._workbook_service.read_sheet_rows(
+                p, fmt_a, sheet_a_summary.name
+            ),
         )
-        _, rows_b = self._workbook_service.read_sheet_rows(
-            path_b, fmt_b, sheet_b_summary.name
+        _, rows_b = self._with_materialized_workbook(
+            workspace_id=workspace_id,
+            record=rec_b,
+            processor=lambda p: self._workbook_service.read_sheet_rows(
+                p, fmt_b, sheet_b_summary.name
+            ),
         )
 
         plan = resolve_auto_match_plan(
@@ -661,10 +729,11 @@ class WorkspaceService:
         result.configuration["column_order"] = ordered_cols
         result.configuration["deleted_columns"] = []
 
-        result_path = ws_dir / f"{result.comparison_id}.json"
-        result_path.write_text(
-            json.dumps(result.model_dump(mode="json")),
-            encoding="utf-8",
+        self._save_comparison_state(
+            workspace_id=workspace_id,
+            result=result,
+            deleted_rows=[],
+            deleted_columns=[],
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
@@ -684,7 +753,9 @@ class WorkspaceService:
         """Delete a single result row from saved comparison results & exports without altering source files."""
         self._validate_opaque_id(result_id, "result ID")
         ws_dir, meta = self._load_workspace(workspace_id)
-        result = self._load_comparison_result(workspace_id, comparison_id)
+        result, deleted_entries, del_col_entries = self._load_comparison_state(
+            workspace_id, comparison_id
+        )
 
         target_idx: Optional[int] = None
         target_rec: Optional[ComparisonRecord] = None
@@ -703,12 +774,6 @@ class WorkspaceService:
         result.results.pop(target_idx)
         result.summary = self._recompute_summary(result)
 
-        deleted_path = ws_dir / f"{comparison_id}_deleted.json"
-        deleted_entries = (
-            json.loads(deleted_path.read_text(encoding="utf-8"))
-            if deleted_path.exists()
-            else []
-        )
         deleted_entries = [e for e in deleted_entries if e.get("result_id") != result_id]
         deleted_entries.append(
             {
@@ -717,12 +782,12 @@ class WorkspaceService:
                 "record": target_rec.model_dump(mode="json"),
             }
         )
-        deleted_path.write_text(json.dumps(deleted_entries), encoding="utf-8")
 
-        result_path = ws_dir / f"{comparison_id}.json"
-        result_path.write_text(
-            json.dumps(result.model_dump(mode="json")),
-            encoding="utf-8",
+        self._save_comparison_state(
+            workspace_id=workspace_id,
+            result=result,
+            deleted_rows=deleted_entries,
+            deleted_columns=del_col_entries,
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
@@ -743,16 +808,10 @@ class WorkspaceService:
         """Undo row deletion by restoring the removed ComparisonRecord into persisted results."""
         self._validate_opaque_id(result_id, "result ID")
         ws_dir, meta = self._load_workspace(workspace_id)
-        result = self._load_comparison_result(workspace_id, comparison_id)
+        result, deleted_entries, del_col_entries = self._load_comparison_state(
+            workspace_id, comparison_id
+        )
 
-        deleted_path = ws_dir / f"{comparison_id}_deleted.json"
-        if not deleted_path.exists():
-            raise NotFoundAppError(
-                message="Deleted record buffer was not found for undo.",
-                code="RESULT_NOT_FOUND",
-            )
-
-        deleted_entries = json.loads(deleted_path.read_text(encoding="utf-8"))
         matched_entry = next(
             (e for e in deleted_entries if e.get("result_id") == result_id),
             None,
@@ -780,12 +839,12 @@ class WorkspaceService:
         result.summary = self._recompute_summary(result)
 
         remaining_entries = [e for e in deleted_entries if e.get("result_id") != result_id]
-        deleted_path.write_text(json.dumps(remaining_entries), encoding="utf-8")
 
-        result_path = ws_dir / f"{comparison_id}.json"
-        result_path.write_text(
-            json.dumps(result.model_dump(mode="json")),
-            encoding="utf-8",
+        self._save_comparison_state(
+            workspace_id=workspace_id,
+            result=result,
+            deleted_rows=remaining_entries,
+            deleted_columns=del_col_entries,
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
@@ -865,7 +924,9 @@ class WorkspaceService:
             )
 
         ws_dir, meta = self._load_workspace(workspace_id)
-        result = self._load_comparison_result(workspace_id, comparison_id)
+        result, deleted_rows, del_col_entries = self._load_comparison_state(
+            workspace_id, comparison_id
+        )
 
         visible_cols = self._current_visible_columns(result)
         if col_key not in visible_cols:
@@ -885,19 +946,12 @@ class WorkspaceService:
                 affected += 1
 
         # Also strip from buffered deleted rows so future row/column undos remain consistent
-        deleted_rows_path = ws_dir / f"{comparison_id}_deleted.json"
-        if deleted_rows_path.exists():
-            deleted_rows = json.loads(deleted_rows_path.read_text(encoding="utf-8"))
-            rows_changed = False
-            for entry in deleted_rows:
-                row_orig = (entry.get("record") or {}).get("file_a_original")
-                if isinstance(row_orig, dict) and col_key in row_orig:
-                    rid = entry.get("result_id")
-                    if isinstance(rid, str):
-                        values_by_id[rid] = row_orig.pop(col_key)
-                    rows_changed = True
-            if rows_changed:
-                deleted_rows_path.write_text(json.dumps(deleted_rows), encoding="utf-8")
+        for entry in deleted_rows:
+            row_orig = (entry.get("record") or {}).get("file_a_original")
+            if isinstance(row_orig, dict) and col_key in row_orig:
+                rid = entry.get("result_id")
+                if isinstance(rid, str):
+                    values_by_id[rid] = row_orig.pop(col_key)
 
         deleted_cols_list = [
             str(c) for c in (result.configuration.get("deleted_columns") or [])
@@ -906,12 +960,6 @@ class WorkspaceService:
             deleted_cols_list.append(col_key)
         result.configuration["deleted_columns"] = deleted_cols_list
 
-        del_cols_path = ws_dir / f"{comparison_id}_deleted_columns.json"
-        del_col_entries = (
-            json.loads(del_cols_path.read_text(encoding="utf-8"))
-            if del_cols_path.exists()
-            else []
-        )
         del_col_entries = [
             e for e in del_col_entries if e.get("column_name") != col_key
         ]
@@ -922,12 +970,12 @@ class WorkspaceService:
                 "values_by_result_id": values_by_id,
             }
         )
-        del_cols_path.write_text(json.dumps(del_col_entries), encoding="utf-8")
 
-        result_path = ws_dir / f"{comparison_id}.json"
-        result_path.write_text(
-            json.dumps(result.model_dump(mode="json")),
-            encoding="utf-8",
+        self._save_comparison_state(
+            workspace_id=workspace_id,
+            result=result,
+            deleted_rows=deleted_rows,
+            deleted_columns=del_col_entries,
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
@@ -947,16 +995,10 @@ class WorkspaceService:
         """Undo column deletion by restoring its header, all values, and exact original column position."""
         col_key = column_name.strip()
         ws_dir, meta = self._load_workspace(workspace_id)
-        result = self._load_comparison_result(workspace_id, comparison_id)
+        result, deleted_rows, del_col_entries = self._load_comparison_state(
+            workspace_id, comparison_id
+        )
 
-        del_cols_path = ws_dir / f"{comparison_id}_deleted_columns.json"
-        if not del_cols_path.exists():
-            raise NotFoundAppError(
-                message="Deleted column backup was not found for undo.",
-                code="COLUMN_NOT_FOUND",
-            )
-
-        del_col_entries = json.loads(del_cols_path.read_text(encoding="utf-8"))
         matched = next(
             (e for e in del_col_entries if e.get("column_name") == col_key),
             None,
@@ -998,28 +1040,21 @@ class WorkspaceService:
                         reordered[k] = v
                 rec.file_a_original = reordered
 
-        deleted_rows_path = ws_dir / f"{comparison_id}_deleted.json"
-        if deleted_rows_path.exists():
-            deleted_rows = json.loads(deleted_rows_path.read_text(encoding="utf-8"))
-            rows_changed = False
-            for entry in deleted_rows:
-                rid = entry.get("result_id")
-                row_orig = (entry.get("record") or {}).get("file_a_original")
-                if isinstance(row_orig, dict) and isinstance(rid, str) and rid in values_by_id:
-                    row_orig[col_key] = values_by_id[rid]
-                    rows_changed = True
-            if rows_changed:
-                deleted_rows_path.write_text(json.dumps(deleted_rows), encoding="utf-8")
+        for entry in deleted_rows:
+            rid = entry.get("result_id")
+            row_orig = (entry.get("record") or {}).get("file_a_original")
+            if isinstance(row_orig, dict) and isinstance(rid, str) and rid in values_by_id:
+                row_orig[col_key] = values_by_id[rid]
 
         remaining_entries = [
             e for e in del_col_entries if e.get("column_name") != col_key
         ]
-        del_cols_path.write_text(json.dumps(remaining_entries), encoding="utf-8")
 
-        result_path = ws_dir / f"{comparison_id}.json"
-        result_path.write_text(
-            json.dumps(result.model_dump(mode="json")),
-            encoding="utf-8",
+        self._save_comparison_state(
+            workspace_id=workspace_id,
+            result=result,
+            deleted_rows=deleted_rows,
+            deleted_columns=remaining_entries,
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
@@ -1203,17 +1238,10 @@ class WorkspaceService:
     def _load_comparison_result(
         self, workspace_id: str, comparison_id: str
     ) -> ComparisonResult:
-        self._validate_opaque_id(comparison_id, "comparison ID")
-        ws_dir, _meta = self._load_workspace(workspace_id)
-        result_path = ws_dir / f"{comparison_id}.json"
-        if not result_path.exists():
-            raise NotFoundAppError(
-                message="Comparison result was not found in this workspace.",
-                code="COMPARISON_NOT_FOUND",
-            )
-        return ComparisonResult.model_validate_json(
-            result_path.read_text(encoding="utf-8")
+        result, _deleted_rows, _deleted_cols = self._load_comparison_state(
+            workspace_id, comparison_id
         )
+        return result
 
     def _to_summary_response(self, result: ComparisonResult) -> ComparisonSummaryResponse:
         return ComparisonSummaryResponse(
@@ -1250,6 +1278,12 @@ class WorkspaceService:
             result, ExportFilter.MISSING, records_override=missing_records
         )
         filename = f"excelcompare_missing_{comparison_id}.xlsx"
+        self._archive_private_export(
+            workspace_id=workspace_id,
+            filename=filename,
+            payload=payload,
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
         return payload, filename
 
     def export_comparison_pdf(
@@ -1270,6 +1304,12 @@ class WorkspaceService:
             result, ExportFilter.MISSING, records_override=missing_records
         )
         filename = f"excelcompare_missing_{comparison_id}.pdf"
+        self._archive_private_export(
+            workspace_id=workspace_id,
+            filename=filename,
+            payload=payload,
+            content_type="application/pdf",
+        )
         return payload, filename
 
     def get_print_report_data(
@@ -1430,17 +1470,36 @@ class WorkspaceService:
         self._validate_opaque_id(workspace_id, "workspace ID")
         ws_dir = self._settings.resolved_temp_dir / workspace_id
         meta_path = ws_dir / "workspace_meta.json"
+        now = datetime.now(timezone.utc)
 
-        if not ws_dir.exists() or not meta_path.exists():
+        meta_from_db: Optional[_WorkspaceMetadata] = None
+        if self._session_factory is not None:
+            with self._session_factory() as session:
+                row = session.get(WorkspaceSession, workspace_id)
+                if row is not None:
+                    meta_from_db = _WorkspaceMetadata.model_validate_json(row.meta_json)
+
+        meta_from_disk: Optional[_WorkspaceMetadata] = None
+        if meta_path.exists():
+            meta_from_disk = _WorkspaceMetadata.model_validate_json(
+                meta_path.read_text(encoding="utf-8")
+            )
+
+        meta = meta_from_db or meta_from_disk
+        if meta is None:
             raise WorkspaceExpiredError(
                 "Comparison workspace was not found or has expired."
             )
 
-        meta = _WorkspaceMetadata.model_validate_json(
-            meta_path.read_text(encoding="utf-8")
-        )
-        if datetime.now(timezone.utc) > meta.expires_at:
-            shutil.rmtree(ws_dir, ignore_errors=True)
+        # Honor explicit expiration on either database record or local workspace metadata file.
+        effective_expiry = _ensure_utc(meta.expires_at)
+        if meta_from_disk is not None:
+            disk_expiry = _ensure_utc(meta_from_disk.expires_at)
+            if disk_expiry < effective_expiry:
+                effective_expiry = disk_expiry
+
+        if now > effective_expiry:
+            self._purge_workspace_resources(workspace_id, meta, ws_dir)
             raise WorkspaceExpiredError()
 
         return ws_dir, meta
@@ -1490,13 +1549,203 @@ class WorkspaceService:
             seconds=self._settings.temp_file_ttl_seconds
         )
         try:
-            os.utime(ws_dir, None)
+            if ws_dir.exists():
+                os.utime(ws_dir, None)
         except OSError:
             pass
 
     def _save_meta(self, ws_dir: Path, meta: _WorkspaceMetadata) -> None:
-        meta_path = ws_dir / "workspace_meta.json"
-        meta_path.write_text(
-            json.dumps(meta.model_dump(mode="json"), indent=2),
-            encoding="utf-8",
+        payload_json = json.dumps(meta.model_dump(mode="json"), indent=2)
+        if self._session_factory is not None:
+            with self._session_factory() as session:
+                row = session.get(WorkspaceSession, meta.workspace_id)
+                if row is None:
+                    session.add(
+                        WorkspaceSession(
+                            workspace_id=meta.workspace_id,
+                            created_at=_ensure_utc(meta.created_at),
+                            expires_at=_ensure_utc(meta.expires_at),
+                            meta_json=payload_json,
+                        )
+                    )
+                else:
+                    row.expires_at = _ensure_utc(meta.expires_at)
+                    row.meta_json = payload_json
+                session.commit()
+
+        if self._blob_storage.mode == "local_temp":
+            ws_dir.mkdir(parents=True, exist_ok=True)
+            meta_path = ws_dir / "workspace_meta.json"
+            meta_path.write_text(payload_json, encoding="utf-8")
+
+    def _save_comparison_state(
+        self,
+        workspace_id: str,
+        result: ComparisonResult,
+        deleted_rows: List[dict],
+        deleted_columns: List[dict],
+    ) -> None:
+        result_json = json.dumps(result.model_dump(mode="json"))
+        deleted_rows_json = json.dumps(deleted_rows)
+        deleted_cols_json = json.dumps(deleted_columns)
+        now = datetime.now(timezone.utc)
+
+        if self._session_factory is not None:
+            with self._session_factory() as session:
+                artifact = session.get(ComparisonArtifact, result.comparison_id)
+                if artifact is None:
+                    session.add(
+                        ComparisonArtifact(
+                            comparison_id=result.comparison_id,
+                            workspace_id=workspace_id,
+                            result_json=result_json,
+                            deleted_rows_json=deleted_rows_json,
+                            deleted_columns_json=deleted_cols_json,
+                            created_at=_ensure_utc(result.created_at),
+                            updated_at=now,
+                        )
+                    )
+                else:
+                    artifact.result_json = result_json
+                    artifact.deleted_rows_json = deleted_rows_json
+                    artifact.deleted_columns_json = deleted_cols_json
+                    artifact.updated_at = now
+                session.commit()
+            return
+
+        ws_dir = self._settings.resolved_temp_dir / workspace_id
+        ws_dir.mkdir(parents=True, exist_ok=True)
+        (ws_dir / f"{result.comparison_id}.json").write_text(result_json, encoding="utf-8")
+        (ws_dir / f"{result.comparison_id}_deleted.json").write_text(
+            deleted_rows_json, encoding="utf-8"
         )
+        (ws_dir / f"{result.comparison_id}_deleted_columns.json").write_text(
+            deleted_cols_json, encoding="utf-8"
+        )
+
+    def _load_comparison_state(
+        self, workspace_id: str, comparison_id: str
+    ) -> tuple[ComparisonResult, List[dict], List[dict]]:
+        self._validate_opaque_id(comparison_id, "comparison ID")
+        ws_dir, _meta = self._load_workspace(workspace_id)
+
+        if self._session_factory is not None:
+            with self._session_factory() as session:
+                artifact = session.get(ComparisonArtifact, comparison_id)
+                if artifact is not None and artifact.workspace_id == workspace_id:
+                    return (
+                        ComparisonResult.model_validate_json(artifact.result_json),
+                        json.loads(artifact.deleted_rows_json or "[]"),
+                        json.loads(artifact.deleted_columns_json or "[]"),
+                    )
+
+        result_path = ws_dir / f"{comparison_id}.json"
+        if not result_path.exists():
+            raise NotFoundAppError(
+                message="Comparison result was not found in this workspace.",
+                code="COMPARISON_NOT_FOUND",
+            )
+        deleted_rows_path = ws_dir / f"{comparison_id}_deleted.json"
+        deleted_cols_path = ws_dir / f"{comparison_id}_deleted_columns.json"
+        return (
+            ComparisonResult.model_validate_json(result_path.read_text(encoding="utf-8")),
+            (
+                json.loads(deleted_rows_path.read_text(encoding="utf-8"))
+                if deleted_rows_path.exists()
+                else []
+            ),
+            (
+                json.loads(deleted_cols_path.read_text(encoding="utf-8"))
+                if deleted_cols_path.exists()
+                else []
+            ),
+        )
+
+    def _with_materialized_workbook(
+        self,
+        workspace_id: str,
+        record: _StoredWorkbookRecord,
+        processor,
+    ):
+        storage_ref = record.storage_ref or f"{workspace_id}/{record.staged_filename}"
+        content = self._blob_storage.get_bytes(storage_ref)
+        with secure_temp_workspace(self._settings.resolved_temp_dir) as tmp_dir:
+            staged_path = tmp_dir / record.staged_filename
+            staged_path.write_bytes(content)
+            return processor(staged_path)
+
+    def _delete_workbook_blob(
+        self, workspace_id: str, record: _StoredWorkbookRecord
+    ) -> None:
+        storage_ref = record.storage_ref or f"{workspace_id}/{record.staged_filename}"
+        self._blob_storage.delete(storage_ref)
+
+    def _archive_private_export(
+        self,
+        workspace_id: str,
+        filename: str,
+        payload: bytes,
+        content_type: str,
+    ) -> None:
+        if self._blob_storage.mode != "vercel_blob":
+            return
+        try:
+            self._blob_storage.put_bytes(
+                pathname=f"exports/{workspace_id}/{filename}",
+                content=payload,
+                content_type=content_type,
+            )
+        except Exception as exc:
+            logger.warning("Private export archival warning: %s", exc)
+
+    def _cleanup_expired_db_workspaces(self) -> None:
+        if self._session_factory is None:
+            return
+        now = datetime.now(timezone.utc)
+        try:
+            with self._session_factory() as session:
+                expired = (
+                    session.query(WorkspaceSession)
+                    .filter(WorkspaceSession.expires_at < now)
+                    .limit(20)
+                    .all()
+                )
+                for row in expired:
+                    try:
+                        meta = _WorkspaceMetadata.model_validate_json(row.meta_json)
+                    except Exception:
+                        meta = None
+                    ws_dir = self._settings.resolved_temp_dir / row.workspace_id
+                    if meta is not None:
+                        for record in meta.workbooks.values():
+                            if record is not None:
+                                self._delete_workbook_blob(row.workspace_id, record)
+                    session.query(ComparisonArtifact).filter(
+                        ComparisonArtifact.workspace_id == row.workspace_id
+                    ).delete()
+                    session.delete(row)
+                    shutil.rmtree(ws_dir, ignore_errors=True)
+                if expired:
+                    session.commit()
+        except Exception as exc:
+            logger.debug("Ignoring expired DB workspace cleanup warning: %s", exc)
+
+    def _purge_workspace_resources(
+        self, workspace_id: str, meta: _WorkspaceMetadata, ws_dir: Path
+    ) -> None:
+        for record in meta.workbooks.values():
+            if record is not None:
+                self._delete_workbook_blob(workspace_id, record)
+        if self._session_factory is not None:
+            try:
+                with self._session_factory() as session:
+                    session.query(ComparisonArtifact).filter(
+                        ComparisonArtifact.workspace_id == workspace_id
+                    ).delete()
+                    row = session.get(WorkspaceSession, workspace_id)
+                    if row is not None:
+                        session.delete(row)
+                    session.commit()
+            except Exception as exc:
+                logger.warning("Failed to purge expired workspace %s from DB: %s", workspace_id, exc)
+        shutil.rmtree(ws_dir, ignore_errors=True)

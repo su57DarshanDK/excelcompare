@@ -1,4 +1,4 @@
-"""SQLite database engine, session dependency, and health verification."""
+"""Database engine, session management, and health verification for SQLite & PostgreSQL."""
 
 from pathlib import Path
 from typing import Generator
@@ -6,6 +6,7 @@ from typing import Generator
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings
 
@@ -24,20 +25,23 @@ def _ensure_sqlite_directory(database_url: str) -> None:
 
 
 def create_db_engine(settings: Settings) -> Engine:
-    """Create a SQLAlchemy engine configured for SQLite reliability."""
-    _ensure_sqlite_directory(settings.database_url)
-    connect_args = (
-        {"check_same_thread": False}
-        if settings.database_url.startswith("sqlite")
-        else {}
-    )
-    engine = create_engine(
-        settings.database_url,
-        connect_args=connect_args,
-        pool_pre_ping=True,
-    )
+    """Create a SQLAlchemy engine configured for SQLite (local) or PostgreSQL (Vercel)."""
+    db_url = settings.resolved_database_url
+    _ensure_sqlite_directory(db_url)
 
-    if settings.database_url.startswith("sqlite"):
+    is_sqlite = db_url.startswith("sqlite")
+    connect_args = {"check_same_thread": False} if is_sqlite else {}
+    engine_kwargs = {
+        "connect_args": connect_args,
+        "pool_pre_ping": True,
+    }
+    if not is_sqlite and settings.is_vercel:
+        # Avoid holding idle connections across serverless function freezes.
+        engine_kwargs["poolclass"] = NullPool
+
+    engine = create_engine(db_url, **engine_kwargs)
+
+    if is_sqlite:
         @event.listens_for(engine, "connect")
         def _set_sqlite_pragmas(dbapi_connection, _connection_record) -> None:
             cursor = dbapi_connection.cursor()
@@ -56,6 +60,7 @@ def init_db(engine: Engine) -> None:
     """Create database tables if they do not yet exist."""
     # Import models to guarantee metadata registration before create_all.
     import app.models.comparison_job  # noqa: F401
+    import app.models.workspace_state  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
 

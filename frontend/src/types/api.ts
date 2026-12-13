@@ -3,6 +3,12 @@ export interface DatabaseHealth {
   engine: string;
 }
 
+export interface StorageHealth {
+  mode: 'vercel_blob' | 'local_temp' | string;
+  direct_upload_enabled: boolean;
+  direct_upload_threshold_mb: number;
+}
+
 export interface UploadPolicySummary {
   max_upload_size_mb: number;
   allowed_extensions: string[];
@@ -18,6 +24,7 @@ export interface HealthResponse {
   phase: string;
   timestamp: string;
   database: DatabaseHealth;
+  storage?: StorageHealth | null;
   upload_policy: UploadPolicySummary;
 }
 

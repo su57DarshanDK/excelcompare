@@ -1,7 +1,7 @@
 import type { ApiErrorResponse, ErrorDetail } from '../types/api';
 
 const DEFAULT_API_BASE_URL = '/api';
-const REQUEST_TIMEOUT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 55000;
 
 export class ApiClientError extends Error {
   public readonly statusCode: number;

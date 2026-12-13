@@ -5,6 +5,7 @@ import {
   apiPost,
   apiUploadWithProgress,
 } from './apiClient';
+import { fetchHealthStatus } from './healthService';
 import type {
   AutoCompareRequest,
   AutoCompareResponse,
@@ -29,16 +30,55 @@ import type {
   WorksheetPreviewResponse,
 } from '../types/api';
 
+const DEFAULT_DIRECT_UPLOAD_THRESHOLD_BYTES = 4 * 1024 * 1024;
+
 export function createWorkspace(): Promise<WorkspaceCreateResponse> {
   return apiPost<WorkspaceCreateResponse>('/workspaces');
 }
 
-export function uploadWorkbookToWorkspace(
+export async function uploadWorkbookToWorkspace(
   workspaceId: string,
   slot: WorkbookSlot,
   file: File,
   onProgress?: (percent: number) => void
 ): Promise<StagedWorkbookSummary> {
+  if (file.size > DEFAULT_DIRECT_UPLOAD_THRESHOLD_BYTES) {
+    try {
+      const { data: health } = await fetchHealthStatus();
+      const thresholdBytes =
+        (health.storage?.direct_upload_threshold_mb ?? 4) * 1024 * 1024;
+      if (health.storage?.direct_upload_enabled && file.size > thresholdBytes) {
+        const { upload } = await import('@vercel/blob/client');
+        const safeLeaf = file.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120) || 'workbook.xlsx';
+        const blobResult = await upload(`direct-uploads/${safeLeaf}`, file, {
+          access: 'private',
+          handleUploadUrl: '/api/blob/upload',
+          multipart: file.size > 8 * 1024 * 1024,
+          onUploadProgress: (progressEvent) => {
+            if (onProgress) {
+              const pct = Math.min(95, Math.max(5, Math.round(progressEvent.percentage * 0.95)));
+              onProgress(pct);
+            }
+          },
+        });
+        onProgress?.(98);
+        const summary = await apiPost<StagedWorkbookSummary>(
+          `/workspaces/${encodeURIComponent(workspaceId)}/workbooks/from-blob`,
+          {
+            slot,
+            blob_url: blobResult.url,
+            original_filename: file.name,
+            size_bytes: file.size,
+          }
+        );
+        onProgress?.(100);
+        return summary;
+      }
+    } catch {
+      // Fall through to standard upload if health check or direct upload check fails in non-Vercel envs
+    }
+  }
+
   const formData = new FormData();
   formData.append('slot', slot);
   formData.append('file', file);
