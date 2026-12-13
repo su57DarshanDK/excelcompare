@@ -58,21 +58,26 @@ export function PrintReportPage() {
 
   const orderedCols = useMemo(() => {
     if (!report) return [];
+    const deletedCols = new Set(
+      Array.isArray(report.configuration?.deleted_columns)
+        ? (report.configuration.deleted_columns as string[])
+        : []
+    );
     const raw: string[] = [];
     const seen = new Set<string>();
     for (const rec of report.records) {
       if (!rec.file_a_original) continue;
       for (const k of Object.keys(rec.file_a_original)) {
-        if (!seen.has(k)) {
+        if (!seen.has(k) && !deletedCols.has(k)) {
           seen.add(k);
           raw.push(k);
         }
       }
     }
-    if (idColumn && seen.has(idColumn)) {
+    if (idColumn && seen.has(idColumn) && !deletedCols.has(idColumn)) {
       return [idColumn, ...raw.filter((c) => c !== idColumn)];
     }
-    return raw.length > 0 ? raw : idColumn ? [idColumn] : [];
+    return raw;
   }, [report, idColumn]);
 
   if (loading) {

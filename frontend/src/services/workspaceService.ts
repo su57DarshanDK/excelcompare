@@ -9,6 +9,7 @@ import type {
   AutoCompareRequest,
   AutoCompareResponse,
   ClassificationFilter,
+  ColumnMutationResponse,
   ComparisonHistoryResponse,
   ComparisonRecord,
   ComparisonSummaryResponse,
@@ -257,6 +258,26 @@ export function getPrintReportData(
 export function getComparisonHistory(limit = 50): Promise<ComparisonHistoryResponse> {
   return apiGet<ComparisonHistoryResponse>(
     `/comparisons/history?limit=${encodeURIComponent(String(limit))}`
+  );
+}
+
+export function deleteComparisonColumn(
+  workspaceId: string,
+  comparisonId: string,
+  columnName: string
+): Promise<ColumnMutationResponse> {
+  return apiDelete<ColumnMutationResponse>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/comparisons/${encodeURIComponent(comparisonId)}/columns?column_name=${encodeURIComponent(columnName)}`
+  );
+}
+
+export function restoreComparisonColumn(
+  workspaceId: string,
+  comparisonId: string,
+  columnName: string
+): Promise<ColumnMutationResponse> {
+  return apiPost<ColumnMutationResponse>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/comparisons/${encodeURIComponent(comparisonId)}/columns/restore?column_name=${encodeURIComponent(columnName)}`
   );
 }
 

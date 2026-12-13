@@ -63,26 +63,44 @@ def filter_comparison_records(
 def extract_ordered_file_a_columns(
     result: ComparisonResult, records: Sequence[ComparisonRecord]
 ) -> List[str]:
-    """Order columns strictly as: identification column(s) first, then remaining File A columns."""
+    """Order visible File A columns cleanly, respecting deleted columns and original order."""
+    deleted_set = {str(c) for c in (result.configuration.get("deleted_columns") or [])}
+    configured_order = [
+        str(c)
+        for c in (result.configuration.get("column_order") or [])
+        if str(c) not in deleted_set
+    ]
+
     raw_order: List[str] = []
     seen: set[str] = set()
     for rec in records:
         if not rec.file_a_original:
             continue
         for key in rec.file_a_original.keys():
-            if key not in seen:
+            if key not in seen and key not in deleted_set:
                 seen.add(key)
                 raw_order.append(key)
+
+    if configured_order:
+        in_records = [c for c in configured_order if c in seen]
+        extras = [c for c in raw_order if c not in set(in_records)]
+        ordered = [*in_records, *extras]
+        if ordered or records:
+            return ordered
 
     id_cols = [
         str(c)
         for c in (result.configuration.get("identifier_columns") or [])
-        if str(c) in seen
+        if str(c) in seen and str(c) not in deleted_set
     ]
     remaining = [c for c in raw_order if c not in set(id_cols)]
     ordered = [*id_cols, *remaining]
-    if not ordered and result.configuration.get("identifier_columns"):
-        ordered = [str(c) for c in result.configuration.get("identifier_columns", [])]
+    if not ordered and not records and result.configuration.get("identifier_columns"):
+        ordered = [
+            str(c)
+            for c in result.configuration.get("identifier_columns", [])
+            if str(c) not in deleted_set
+        ]
     return ordered
 
 

@@ -39,7 +39,7 @@ export function SidebarLayout({
   const location = useLocation();
 
   const pageTitle =
-    location.pathname === '/dashboard'
+    location.pathname === '/' || location.pathname === '/dashboard'
       ? 'Dashboard'
       : location.pathname === '/history'
         ? 'Comparison History'
@@ -67,7 +67,7 @@ export function SidebarLayout({
         )}
       >
         <div className="flex h-16 items-center justify-between border-b border-zinc-100 px-5 dark:border-zinc-800/80">
-          <Link to="/compare" className="group flex items-center gap-3">
+          <Link to="/dashboard" className="group flex items-center gap-3">
             <BrandMark className="h-9 w-9 shrink-0 transition-transform duration-200 group-hover:scale-105" />
             <div>
               <span className="font-display text-sm font-bold tracking-tight text-zinc-950 dark:text-white">
@@ -92,9 +92,8 @@ export function SidebarLayout({
         <nav className="flex-1 space-y-1.5 px-3 py-5" aria-label="Main Navigation">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const isCompareActive =
-              item.to === '/compare' &&
-              (location.pathname === '/' || location.pathname.startsWith('/compare'));
+            const isDashboardRootActive =
+              item.to === '/dashboard' && location.pathname === '/';
 
             return (
               <NavLink
@@ -105,7 +104,7 @@ export function SidebarLayout({
                 className={({ isActive }) =>
                   cn(
                     'flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150',
-                    isActive || isCompareActive
+                    isActive || isDashboardRootActive
                       ? 'border border-red-200/80 bg-gradient-to-r from-red-50 via-rose-50/70 to-white text-red-700 shadow-xs dark:border-red-500/25 dark:from-red-500/18 dark:via-rose-500/10 dark:to-zinc-900/60 dark:text-rose-300'
                       : 'border border-transparent text-zinc-600 hover:bg-zinc-100/90 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-900/90 dark:hover:text-zinc-100'
                   )
@@ -165,7 +164,9 @@ export function SidebarLayout({
         </header>
 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-8">
-          <Outlet />
+          <div key={location.pathname} className="animate-page-enter">
+            <Outlet />
+          </div>
         </main>
       </div>
     </div>

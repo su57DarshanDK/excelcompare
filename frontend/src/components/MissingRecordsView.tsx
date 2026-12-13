@@ -15,10 +15,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  deleteComparisonColumn,
   deleteComparisonResultRow,
   downloadComparisonPdf,
   downloadComparisonXlsx,
   getComparisonResults,
+  restoreComparisonColumn,
   restoreComparisonResultRow,
 } from '../services/workspaceService';
 import type {
@@ -84,6 +86,11 @@ export function MissingRecordsView({
     fileARow: number | null;
   } | null>(null);
 
+  const [selectedDeleteCol, setSelectedDeleteCol] = useState<string>('');
+  const [confirmDeleteCol, setConfirmDeleteCol] = useState<string | null>(null);
+  const [mutatingCol, setMutatingCol] = useState<string | null>(null);
+  const [lastDeletedCol, setLastDeletedCol] = useState<string | null>(null);
+
   const pageSize = 50;
 
   const fetchMissingRecords = useCallback(async () => {
@@ -99,6 +106,9 @@ export function MissingRecordsView({
         pageSize,
       });
       setResultsData(res);
+      if (res.page !== page) {
+        setPage(res.page);
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Failed to load missing records.'
@@ -131,8 +141,20 @@ export function MissingRecordsView({
     if (identifierColumn && seen.has(identifierColumn)) {
       return [identifierColumn, ...rawCols.filter((c) => c !== identifierColumn)];
     }
-    return rawCols.length > 0 ? rawCols : identifierColumn ? [identifierColumn] : [];
+    return rawCols;
   }, [items, identifierColumn]);
+
+  useEffect(() => {
+    if (orderedFileACols.length === 0) {
+      setSelectedDeleteCol('');
+      return;
+    }
+    if (!orderedFileACols.includes(selectedDeleteCol)) {
+      const preferred =
+        orderedFileACols.find((c) => c !== identifierColumn) ?? orderedFileACols[0];
+      setSelectedDeleteCol(preferred);
+    }
+  }, [orderedFileACols, selectedDeleteCol, identifierColumn]);
 
   const handleSort = (columnKey: string) => {
     if (sortBy === columnKey) {
@@ -188,6 +210,43 @@ export function MissingRecordsView({
       setError(err instanceof Error ? err.message : 'Failed to undo deletion.');
     } finally {
       setMutatingRowId(null);
+    }
+  };
+
+  const handleConfirmDeleteColumn = async () => {
+    if (!confirmDeleteCol) return;
+    const targetCol = confirmDeleteCol;
+    setMutatingCol(targetCol);
+    setError(null);
+    try {
+      await deleteComparisonColumn(workspaceId, comparisonId, targetCol);
+      setConfirmDeleteCol(null);
+      setLastDeletedCol(targetCol);
+      if (sortBy === targetCol) {
+        setSortBy('');
+      }
+      await fetchMissingRecords();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete column.');
+      setConfirmDeleteCol(null);
+    } finally {
+      setMutatingCol(null);
+    }
+  };
+
+  const handleUndoDeleteColumn = async () => {
+    if (!lastDeletedCol) return;
+    const targetCol = lastDeletedCol;
+    setMutatingCol(targetCol);
+    setError(null);
+    try {
+      await restoreComparisonColumn(workspaceId, comparisonId, targetCol);
+      setLastDeletedCol(null);
+      await fetchMissingRecords();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to undo column deletion.');
+    } finally {
+      setMutatingCol(null);
     }
   };
 
@@ -372,18 +431,73 @@ export function MissingRecordsView({
                 disabled={mutatingRowId === lastDeleted.resultId}
                 icon={<RotateCcw className="h-3.5 w-3.5" />}
               >
-                Undo
+                Undo Row
               </Button>
             </div>
           )}
 
-          <div className="flex flex-col justify-between gap-3 border-t border-zinc-100 pt-3 sm:flex-row sm:items-center dark:border-zinc-800/80">
+          {lastDeletedCol && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/80 bg-amber-50/80 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+            >
+              <span>
+                Deleted column <strong className="font-mono">{lastDeletedCol}</strong>{' '}
+                from comparison results &amp; exports. Original Excel files remain untouched.
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => void handleUndoDeleteColumn()}
+                disabled={mutatingCol === lastDeletedCol}
+                icon={<RotateCcw className="h-3.5 w-3.5" />}
+              >
+                Undo Column
+              </Button>
+            </div>
+          )}
+
+          <div className="flex flex-col justify-between gap-3 border-t border-zinc-100 pt-3 lg:flex-row lg:items-center dark:border-zinc-800/80">
             <p className="text-xs text-zinc-500 dark:text-zinc-400">
               <strong>SL No.</strong> numbers this report sequentially (1, 2, 3...) and updates automatically on delete, filter, or sort.{' '}
-              <strong>File A Row No.</strong> always preserves the exact original Excel row.
+              <strong>File A Row No.</strong> preserves the exact original Excel row.
             </p>
 
-            <div className="relative w-full shrink-0 sm:w-68">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {orderedFileACols.length > 0 && (
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="delete-column-select" className="sr-only">
+                    Select column to delete
+                  </label>
+                  <select
+                    id="delete-column-select"
+                    aria-label="Select column to delete"
+                    value={selectedDeleteCol}
+                    onChange={(e) => setSelectedDeleteCol(e.target.value)}
+                    className="h-9 rounded-xl border border-zinc-200 bg-zinc-50 px-2.5 text-xs font-medium text-zinc-900 focus:border-red-500 focus:bg-white focus:outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100"
+                  >
+                    {orderedFileACols.map((col) => (
+                      <option key={col} value={col}>
+                        {col}
+                      </option>
+                    ))}
+                  </select>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!selectedDeleteCol || mutatingCol !== null}
+                    onClick={() => selectedDeleteCol && setConfirmDeleteCol(selectedDeleteCol)}
+                    icon={<Trash2 className="h-3.5 w-3.5 text-red-500" />}
+                    className="border-red-200 text-red-600 hover:bg-red-50 dark:border-red-500/30 dark:text-rose-400 dark:hover:bg-red-500/10"
+                  >
+                    Delete Column
+                  </Button>
+                </div>
+              )}
+
+              <div className="relative w-full sm:w-56">
               <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
               <input
                 type="text"
@@ -409,6 +523,7 @@ export function MissingRecordsView({
                   <X className="h-3.5 w-3.5" />
                 </button>
               )}
+              </div>
             </div>
           </div>
         </CardContent>
@@ -454,19 +569,30 @@ export function MissingRecordsView({
 
                 {orderedFileACols.map((col) => (
                   <th key={col} className="whitespace-nowrap px-4 py-3.5">
-                    <button
-                      type="button"
-                      onClick={() => handleSort(col)}
-                      className="inline-flex items-center gap-1 uppercase hover:text-zinc-900 dark:hover:text-white cursor-pointer"
-                    >
-                      {col}
-                      <ArrowUpDown
-                        className={cn(
-                          'h-3 w-3',
-                          sortBy === col ? 'text-red-500' : 'opacity-50'
-                        )}
-                      />
-                    </button>
+                    <div className="inline-flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSort(col)}
+                        className="inline-flex items-center gap-1 uppercase hover:text-zinc-900 dark:hover:text-white cursor-pointer"
+                      >
+                        {col}
+                        <ArrowUpDown
+                          className={cn(
+                            'h-3 w-3',
+                            sortBy === col ? 'text-red-500' : 'opacity-50'
+                          )}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteCol(col)}
+                        aria-label={`Delete column ${col}`}
+                        title={`Delete column ${col}`}
+                        className="rounded p-0.5 text-zinc-400 transition-colors hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/15 dark:hover:text-rose-400 cursor-pointer"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
                   </th>
                 ))}
 
@@ -580,19 +706,40 @@ export function MissingRecordsView({
           aria-modal="true"
           aria-labelledby="delete-row-title"
         >
-          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-[#0e1015]">
+          <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-[#0e1015]">
             <h3
               id="delete-row-title"
               className="font-display text-base font-bold text-zinc-950 dark:text-white"
             >
-              Delete row from missing records?
+              Delete Complete Record
             </h3>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-              Remove key{' '}
-              <strong className="font-mono text-zinc-900 dark:text-zinc-100">
+            <p className="mt-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
+              Are you sure you want to delete the complete record{' '}
+              <span className="font-mono text-red-600 dark:text-rose-400">
                 {confirmDeleteRec.original_key_display || '(Blank)'}
-              </strong>{' '}
-              (File A Row No. <strong>{confirmDeleteRec.file_a_row ?? '—'}</strong>) from the missing records report and exports? Your original Excel files will never be modified, SL No. will recalculate automatically, and you can undo right after deleting.
+              </span>
+              ?
+            </p>
+            <div className="mt-3 rounded-xl border border-zinc-200/80 bg-zinc-50/80 p-3 text-xs dark:border-zinc-800 dark:bg-zinc-950/70">
+              <p className="mb-1.5 font-semibold text-zinc-700 dark:text-zinc-300">
+                File A Row No.:{' '}
+                <span className="font-mono text-red-600 dark:text-rose-400">
+                  {confirmDeleteRec.file_a_row ?? '—'}
+                </span>
+              </p>
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-600 dark:text-zinc-400">
+                {Object.entries(confirmDeleteRec.file_a_original || {}).map(
+                  ([col, val]) => (
+                    <span key={col}>
+                      <strong className="text-zinc-800 dark:text-zinc-200">{col}:</strong>{' '}
+                      <span className="font-mono">{val || '—'}</span>
+                    </span>
+                  )
+                )}
+              </div>
+            </div>
+            <p className="mt-3 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              All column values above will be removed together from the Missing Records table, Excel, PDF, and Print reports. Original uploaded Excel files are never modified, SL No. will recalculate automatically, and you can undo right after deleting.
             </p>
             <div className="mt-5 flex justify-end gap-2">
               <Button
@@ -611,6 +758,54 @@ export function MissingRecordsView({
                 icon={<Trash2 className="h-3.5 w-3.5" />}
               >
                 Confirm Delete
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Column Deletion Confirmation Dialog */}
+      {confirmDeleteCol && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-col-title"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-zinc-800 dark:bg-[#0e1015]">
+            <h3
+              id="delete-col-title"
+              className="font-display text-base font-bold text-zinc-950 dark:text-white"
+            >
+              Delete Column
+            </h3>
+            <p className="mt-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
+              Are you sure you want to delete the complete column{' '}
+              <span className="font-mono text-red-600 dark:text-rose-400">
+                {confirmDeleteCol}
+              </span>
+              ?
+            </p>
+            <p className="mt-2.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+              This removes the column header and all its values from the Missing Records table, Excel workbook, PDF report, and browser Print output. Your original File A and File B Excel workbooks will never be modified, and you can undo right after deleting.
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmDeleteCol(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                disabled={mutatingCol === confirmDeleteCol}
+                onClick={() => void handleConfirmDeleteColumn()}
+                icon={<Trash2 className="h-3.5 w-3.5" />}
+              >
+                Confirm Delete Column
               </Button>
             </div>
           </div>

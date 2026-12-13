@@ -9,6 +9,7 @@ from fastapi.responses import StreamingResponse
 from app.schemas.comparison import (
     AutoCompareRequest,
     AutoCompareResponse,
+    ColumnMutationResponse,
     CompareExecutionRequest,
     ComparisonRecord,
     ComparisonSummaryResponse,
@@ -242,6 +243,38 @@ async def restore_comparison_result_row(
     """Restore a previously deleted result row into comparison results and exports."""
     service = _get_workspace_service(request)
     return service.restore_comparison_result(workspace_id, comparison_id, result_id)
+
+
+@router.delete(
+    "/{workspace_id}/comparisons/{comparison_id}/columns",
+    response_model=ColumnMutationResponse,
+    summary="Remove a column header and its values from comparison results and exports",
+)
+async def delete_comparison_column(
+    request: Request,
+    workspace_id: str,
+    comparison_id: str,
+    column_name: str = Query(..., min_length=1, max_length=150),
+) -> ColumnMutationResponse:
+    """Delete a non-protected column from results only (SL No. and File A Row No. are protected)."""
+    service = _get_workspace_service(request)
+    return service.delete_comparison_column(workspace_id, comparison_id, column_name)
+
+
+@router.post(
+    "/{workspace_id}/comparisons/{comparison_id}/columns/restore",
+    response_model=ColumnMutationResponse,
+    summary="Undo column deletion and restore original header, values, and position",
+)
+async def restore_comparison_column(
+    request: Request,
+    workspace_id: str,
+    comparison_id: str,
+    column_name: str = Query(..., min_length=1, max_length=150),
+) -> ColumnMutationResponse:
+    """Restore a previously deleted column to its original position across results and exports."""
+    service = _get_workspace_service(request)
+    return service.restore_comparison_column(workspace_id, comparison_id, column_name)
 
 
 @router.get(

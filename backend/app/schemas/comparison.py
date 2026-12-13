@@ -333,3 +333,14 @@ class ComparisonHistoryResponse(BaseModel):
     """List of saved comparison runs ordered newest first."""
 
     items: List[ComparisonHistoryItem] = Field(default_factory=list)
+
+
+class ColumnMutationResponse(BaseModel):
+    """Confirmation payload after deleting or restoring an entire column."""
+
+    status: Literal["deleted", "restored"]
+    comparison_id: str
+    workspace_id: str
+    column_name: str
+    affected_records: int = Field(default=0, ge=0)
+    columns: List[str] = Field(default_factory=list)

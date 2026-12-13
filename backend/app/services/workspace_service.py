@@ -35,6 +35,7 @@ from app.schemas.common import ErrorDetail
 from app.schemas.comparison import (
     AutoCompareRequest,
     AutoCompareResponse,
+    ColumnMutationResponse,
     ComparisonHistoryItem,
     ComparisonHistoryResponse,
     ComparisonRecord,
@@ -652,6 +653,14 @@ class WorkspaceService:
             target_filename=rec_b.summary.original_filename,
         )
 
+        raw_headers = [c.key for c in sheet_a_summary.headers]
+        ordered_cols = [
+            plan.configuration_identifier,
+            *[h for h in raw_headers if h != plan.configuration_identifier],
+        ]
+        result.configuration["column_order"] = ordered_cols
+        result.configuration["deleted_columns"] = []
+
         result_path = ws_dir / f"{result.comparison_id}.json"
         result_path.write_text(
             json.dumps(result.model_dump(mode="json")),
@@ -755,6 +764,15 @@ class WorkspaceService:
             )
 
         restored_rec = ComparisonRecord.model_validate(matched_entry["record"])
+        deleted_cols = {
+            str(c) for c in (result.configuration.get("deleted_columns") or [])
+        }
+        if deleted_cols and restored_rec.file_a_original is not None:
+            restored_rec.file_a_original = {
+                k: v
+                for k, v in restored_rec.file_a_original.items()
+                if k not in deleted_cols
+            }
         if all(r.result_id != result_id for r in result.results):
             insert_idx = max(0, min(int(matched_entry.get("index", len(result.results))), len(result.results)))
             result.results.insert(insert_idx, restored_rec)
@@ -780,6 +798,239 @@ class WorkspaceService:
             result_id=result_id,
             record=restored_rec,
             summary=result.summary,
+        )
+
+    _PROTECTED_SYSTEM_COLUMNS = frozenset(
+        {
+            "sl no",
+            "sl_no",
+            "slno",
+            "file a row no",
+            "file_a_row_no",
+            "file a row",
+            "file_a_row",
+        }
+    )
+
+    def _is_protected_column(self, column_name: str) -> bool:
+        normalized = re.sub(r"[\s_]+", " ", column_name.strip().lower()).rstrip(".")
+        compact = normalized.replace(" ", "_")
+        return (
+            normalized in self._PROTECTED_SYSTEM_COLUMNS
+            or compact in self._PROTECTED_SYSTEM_COLUMNS
+        )
+
+    def _current_visible_columns(self, result: ComparisonResult) -> List[str]:
+        deleted_set = {str(c) for c in (result.configuration.get("deleted_columns") or [])}
+        configured = [
+            str(c)
+            for c in (result.configuration.get("column_order") or [])
+            if str(c) not in deleted_set
+        ]
+        seen: set[str] = set()
+        raw_cols: List[str] = []
+        for rec in result.results:
+            if not rec.file_a_original:
+                continue
+            for key in rec.file_a_original.keys():
+                if key not in seen and key not in deleted_set:
+                    seen.add(key)
+                    raw_cols.append(key)
+        if configured:
+            in_records = [c for c in configured if c in seen]
+            extras = [c for c in raw_cols if c not in set(in_records)]
+            return [*in_records, *extras]
+        id_cols = [
+            str(c)
+            for c in (result.configuration.get("identifier_columns") or [])
+            if str(c) in seen and str(c) not in deleted_set
+        ]
+        remaining = [c for c in raw_cols if c not in set(id_cols)]
+        return [*id_cols, *remaining]
+
+    def delete_comparison_column(
+        self, workspace_id: str, comparison_id: str, column_name: str
+    ) -> ColumnMutationResponse:
+        """Delete an entire column header and all its values from comparison results & exports."""
+        col_key = column_name.strip()
+        if not col_key:
+            raise ValidationAppError(
+                message="Column name must not be empty.",
+                code="INVALID_COLUMN_NAME",
+            )
+        if self._is_protected_column(col_key):
+            raise ValidationAppError(
+                message=f"System column '{col_key}' is protected and cannot be deleted.",
+                code="PROTECTED_COLUMN",
+            )
+
+        ws_dir, meta = self._load_workspace(workspace_id)
+        result = self._load_comparison_result(workspace_id, comparison_id)
+
+        visible_cols = self._current_visible_columns(result)
+        if col_key not in visible_cols:
+            raise NotFoundAppError(
+                message=f"Column '{col_key}' was not found in comparison results.",
+                code="COLUMN_NOT_FOUND",
+            )
+
+        if not result.configuration.get("column_order"):
+            result.configuration["column_order"] = list(visible_cols)
+
+        values_by_id: Dict[str, str] = {}
+        affected = 0
+        for rec in result.results:
+            if rec.file_a_original and col_key in rec.file_a_original:
+                values_by_id[rec.result_id] = rec.file_a_original.pop(col_key)
+                affected += 1
+
+        # Also strip from buffered deleted rows so future row/column undos remain consistent
+        deleted_rows_path = ws_dir / f"{comparison_id}_deleted.json"
+        if deleted_rows_path.exists():
+            deleted_rows = json.loads(deleted_rows_path.read_text(encoding="utf-8"))
+            rows_changed = False
+            for entry in deleted_rows:
+                row_orig = (entry.get("record") or {}).get("file_a_original")
+                if isinstance(row_orig, dict) and col_key in row_orig:
+                    rid = entry.get("result_id")
+                    if isinstance(rid, str):
+                        values_by_id[rid] = row_orig.pop(col_key)
+                    rows_changed = True
+            if rows_changed:
+                deleted_rows_path.write_text(json.dumps(deleted_rows), encoding="utf-8")
+
+        deleted_cols_list = [
+            str(c) for c in (result.configuration.get("deleted_columns") or [])
+        ]
+        if col_key not in deleted_cols_list:
+            deleted_cols_list.append(col_key)
+        result.configuration["deleted_columns"] = deleted_cols_list
+
+        del_cols_path = ws_dir / f"{comparison_id}_deleted_columns.json"
+        del_col_entries = (
+            json.loads(del_cols_path.read_text(encoding="utf-8"))
+            if del_cols_path.exists()
+            else []
+        )
+        del_col_entries = [
+            e for e in del_col_entries if e.get("column_name") != col_key
+        ]
+        del_col_entries.append(
+            {
+                "column_name": col_key,
+                "original_order": list(result.configuration["column_order"]),
+                "values_by_result_id": values_by_id,
+            }
+        )
+        del_cols_path.write_text(json.dumps(del_col_entries), encoding="utf-8")
+
+        result_path = ws_dir / f"{comparison_id}.json"
+        result_path.write_text(
+            json.dumps(result.model_dump(mode="json")),
+            encoding="utf-8",
+        )
+        self._touch_expiration(ws_dir, meta)
+        self._save_meta(ws_dir, meta)
+
+        return ColumnMutationResponse(
+            status="deleted",
+            comparison_id=comparison_id,
+            workspace_id=workspace_id,
+            column_name=col_key,
+            affected_records=affected,
+            columns=self._current_visible_columns(result),
+        )
+
+    def restore_comparison_column(
+        self, workspace_id: str, comparison_id: str, column_name: str
+    ) -> ColumnMutationResponse:
+        """Undo column deletion by restoring its header, all values, and exact original column position."""
+        col_key = column_name.strip()
+        ws_dir, meta = self._load_workspace(workspace_id)
+        result = self._load_comparison_result(workspace_id, comparison_id)
+
+        del_cols_path = ws_dir / f"{comparison_id}_deleted_columns.json"
+        if not del_cols_path.exists():
+            raise NotFoundAppError(
+                message="Deleted column backup was not found for undo.",
+                code="COLUMN_NOT_FOUND",
+            )
+
+        del_col_entries = json.loads(del_cols_path.read_text(encoding="utf-8"))
+        matched = next(
+            (e for e in del_col_entries if e.get("column_name") == col_key),
+            None,
+        )
+        if matched is None:
+            raise NotFoundAppError(
+                message=f"Deleted column '{col_key}' could not be located for undo.",
+                code="COLUMN_NOT_FOUND",
+            )
+
+        values_by_id: Dict[str, str] = matched.get("values_by_result_id", {})
+        original_order: List[str] = list(
+            result.configuration.get("column_order")
+            or matched.get("original_order")
+            or []
+        )
+        deleted_cols_list = [
+            str(c)
+            for c in (result.configuration.get("deleted_columns") or [])
+            if str(c) != col_key
+        ]
+        result.configuration["deleted_columns"] = deleted_cols_list
+        still_deleted = set(deleted_cols_list)
+
+        affected = 0
+        for rec in result.results:
+            if rec.file_a_original is None:
+                continue
+            if rec.result_id in values_by_id:
+                rec.file_a_original[col_key] = values_by_id[rec.result_id]
+                affected += 1
+            if original_order:
+                reordered: Dict[str, str] = {}
+                for k in original_order:
+                    if k not in still_deleted and k in rec.file_a_original:
+                        reordered[k] = rec.file_a_original[k]
+                for k, v in rec.file_a_original.items():
+                    if k not in reordered and k not in still_deleted:
+                        reordered[k] = v
+                rec.file_a_original = reordered
+
+        deleted_rows_path = ws_dir / f"{comparison_id}_deleted.json"
+        if deleted_rows_path.exists():
+            deleted_rows = json.loads(deleted_rows_path.read_text(encoding="utf-8"))
+            rows_changed = False
+            for entry in deleted_rows:
+                rid = entry.get("result_id")
+                row_orig = (entry.get("record") or {}).get("file_a_original")
+                if isinstance(row_orig, dict) and isinstance(rid, str) and rid in values_by_id:
+                    row_orig[col_key] = values_by_id[rid]
+                    rows_changed = True
+            if rows_changed:
+                deleted_rows_path.write_text(json.dumps(deleted_rows), encoding="utf-8")
+
+        remaining_entries = [
+            e for e in del_col_entries if e.get("column_name") != col_key
+        ]
+        del_cols_path.write_text(json.dumps(remaining_entries), encoding="utf-8")
+
+        result_path = ws_dir / f"{comparison_id}.json"
+        result_path.write_text(
+            json.dumps(result.model_dump(mode="json")),
+            encoding="utf-8",
+        )
+        self._touch_expiration(ws_dir, meta)
+        self._save_meta(ws_dir, meta)
+
+        return ColumnMutationResponse(
+            status="restored",
+            comparison_id=comparison_id,
+            workspace_id=workspace_id,
+            column_name=col_key,
+            affected_records=affected,
+            columns=self._current_visible_columns(result),
         )
 
     def _recompute_summary(self, result: ComparisonResult) -> ComparisonSummary:

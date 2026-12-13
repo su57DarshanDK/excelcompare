@@ -379,3 +379,12 @@ export interface ComparisonHistoryItem {
 export interface ComparisonHistoryResponse {
   items: ComparisonHistoryItem[];
 }
+
+export interface ColumnMutationResponse {
+  status: 'deleted' | 'restored';
+  comparison_id: string;
+  workspace_id: string;
+  column_name: string;
+  affected_records: number;
+  columns: string[];
+}

@@ -30,7 +30,7 @@ export function DashboardPage() {
 
   return (
     <div className="space-y-6 animate-fade-up">
-      <Card>
+      <Card interactive>
         <CardHeader>
           <div>
             <CardTitle>Master-to-Secondary Excel Comparison</CardTitle>
@@ -73,7 +73,7 @@ export function DashboardPage() {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card interactive>
         <CardHeader>
           <div className="flex items-center gap-2">
             <History className="h-4 w-4 text-red-500" />

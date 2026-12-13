@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppRoutes } from './App';
@@ -34,6 +34,7 @@ const {
   mockAutoCompareDone,
   mockMissingResults,
   mockAfterDeleteResults,
+  mockAfterDeleteColResults,
   mockPrintReportData,
   mockHistory,
 } = vi.hoisted(() => {
@@ -131,7 +132,15 @@ const {
     file_b_sheet: null,
     file_a_row: 4,
     file_b_row: null,
-    file_a_original: { PRC_NO: '001234', NAME: 'Ravi', CARD_TYPE: 'A' },
+    file_a_original: {
+      PRC_NO: '001234',
+      NAME: 'Ravi',
+      CARD_TYPE: 'A',
+      QTY_ENTITLED: '10',
+      QTY_ISSUED: '8',
+      ISSUED_DT: '2026-11-04',
+      UPLOAD_TYPE: 'ONLINE',
+    },
     file_b_original: null,
     original_key: { PRC_NO: '001234' },
     original_key_display: '001234',
@@ -146,7 +155,15 @@ const {
     sl_no: 2,
     result_id: 'res_missing_002',
     file_a_row: 8,
-    file_a_original: { PRC_NO: '005678', NAME: 'Kumar', CARD_TYPE: 'B' },
+    file_a_original: {
+      PRC_NO: '005678',
+      NAME: 'Kumar',
+      CARD_TYPE: 'B',
+      QTY_ENTITLED: '20',
+      QTY_ISSUED: '20',
+      ISSUED_DT: '2026-11-08',
+      UPLOAD_TYPE: 'BIOMETRIC',
+    },
     original_key: { PRC_NO: '005678' },
     original_key_display: '005678',
     normalized_key: '["005678"]',
@@ -181,6 +198,19 @@ const {
       filtered_items: 1,
       total_pages: 1,
       items: [{ ...missingRec2, sl_no: 1 }],
+    },
+    mockAfterDeleteColResults: {
+      comparison_id: 'cmp_5555666677778888',
+      workspace_id: 'ws_1111222233334444',
+      page: 1,
+      page_size: 50,
+      total_items: 621,
+      filtered_items: 2,
+      total_pages: 1,
+      items: [missingRec1, missingRec2].map((rec) => {
+        const { CARD_TYPE: _removed, ...restCols } = rec.file_a_original;
+        return { ...rec, file_a_original: restCols };
+      }),
     },
     mockPrintReportData: {
       title: 'DailySaleRegister_23_.xls vs DailySaleRegister_24_.xls',
@@ -273,13 +303,31 @@ vi.mock('./services/workspaceService', async (importOriginal) => {
     }),
     getPrintReportData: vi.fn().mockResolvedValue(mockPrintReportData),
     getComparisonHistory: vi.fn().mockResolvedValue(mockHistory),
+    deleteComparisonColumn: vi.fn().mockResolvedValue({
+      status: 'deleted',
+      comparison_id: 'cmp_5555666677778888',
+      workspace_id: 'ws_1111222233334444',
+      column_name: 'CARD_TYPE',
+      affected_records: 2,
+      columns: ['PRC_NO', 'NAME', 'QTY_ENTITLED', 'QTY_ISSUED', 'ISSUED_DT', 'UPLOAD_TYPE'],
+    }),
+    restoreComparisonColumn: vi.fn().mockResolvedValue({
+      status: 'restored',
+      comparison_id: 'cmp_5555666677778888',
+      workspace_id: 'ws_1111222233334444',
+      column_name: 'CARD_TYPE',
+      affected_records: 2,
+      columns: ['PRC_NO', 'NAME', 'CARD_TYPE', 'QTY_ENTITLED', 'QTY_ISSUED', 'ISSUED_DT', 'UPLOAD_TYPE'],
+    }),
   };
 });
 
 describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
   beforeEach(() => {
+    vi.useRealTimers();
     vi.clearAllMocks();
     sessionStorage.clear();
+    sessionStorage.setItem('excelcompare.intro_seen.v1', '1');
 
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
@@ -379,7 +427,17 @@ describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
 
     // Both mandatory columns must exist in column headers in strict order: SL No. then File A Row No.
     const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
-    expect(headers.slice(0, 5)).toEqual(['SL No.', 'File A Row No.', 'PRC_NO', 'NAME', 'CARD_TYPE']);
+    expect(headers.slice(0, 9)).toEqual([
+      'SL No.',
+      'File A Row No.',
+      'PRC_NO',
+      'NAME',
+      'CARD_TYPE',
+      'QTY_ENTITLED',
+      'QTY_ISSUED',
+      'ISSUED_DT',
+      'UPLOAD_TYPE',
+    ]);
     expect(screen.queryByText(/New in File 2/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Changed Records/i)).not.toBeInTheDocument();
 
@@ -388,11 +446,13 @@ describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
     expect(screen.getByText('632')).toBeInTheDocument();
     expect(screen.getByText('619')).toBeInTheDocument();
 
-    // Delete first row -> confirm -> verify sequential recalculation & File A Row No. 8 preserved
+    // Delete first row -> confirm dialog identifies complete record & removes ALL its column values; SL No. recalculates & File A Row No. stays
     vi.mocked(wsSvc.getComparisonResults).mockResolvedValueOnce(mockAfterDeleteResults);
     const deleteBtns = screen.getAllByRole('button', { name: /Delete Row/i });
     fireEvent.click(deleteBtns[0]);
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent(/Are you sure you want to delete the complete record 001234\?/i);
+    expect(dialog).toHaveTextContent('UPLOAD_TYPE: ONLINE');
     fireEvent.click(screen.getByRole('button', { name: /Confirm Delete/i }));
 
     await waitFor(() => {
@@ -401,18 +461,58 @@ describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
         'cmp_5555666677778888',
         'res_missing_001'
       );
+      expect(screen.queryByText('Ravi')).not.toBeInTheDocument();
+      expect(screen.queryByText('ONLINE')).not.toBeInTheDocument();
       expect(screen.getByText('Kumar')).toBeInTheDocument();
     });
-    expect(screen.getByRole('button', { name: /^Undo$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Undo Row$/i })).toBeInTheDocument();
 
-    // Immediate Undo
-    fireEvent.click(screen.getByRole('button', { name: /^Undo$/i }));
+    // Immediate Undo Row restores the entire deleted record back
+    fireEvent.click(screen.getByRole('button', { name: /^Undo Row$/i }));
     await waitFor(() => {
       expect(wsSvc.restoreComparisonResultRow).toHaveBeenCalledWith(
         'ws_1111222233334444',
         'cmp_5555666677778888',
         'res_missing_001'
       );
+      expect(screen.getByText('Ravi')).toBeInTheDocument();
+      expect(screen.getByText('ONLINE')).toBeInTheDocument();
+    });
+
+    // Protected system columns (SL No. & File A Row No.) cannot be deleted
+    expect(screen.queryByRole('button', { name: /Delete column SL No/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Delete column File A Row No/i })).not.toBeInTheDocument();
+    const colSelect = screen.getByLabelText('Select column to delete') as HTMLSelectElement;
+    const optionValues = Array.from(colSelect.options).map((o) => o.value);
+    expect(optionValues).not.toContain('SL No.');
+    expect(optionValues).not.toContain('File A Row No.');
+
+    // Delete CARD_TYPE column -> confirmation asks with column name -> disappears -> Undo Column restores it
+    vi.mocked(wsSvc.getComparisonResults).mockResolvedValueOnce(mockAfterDeleteColResults);
+    fireEvent.change(colSelect, { target: { value: 'CARD_TYPE' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Delete Column$/i }));
+    const colDialog = screen.getByRole('dialog');
+    expect(colDialog).toHaveTextContent(/Are you sure you want to delete the complete column CARD_TYPE\?/i);
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Delete Column/i }));
+
+    await waitFor(() => {
+      expect(wsSvc.deleteComparisonColumn).toHaveBeenCalledWith(
+        'ws_1111222233334444',
+        'cmp_5555666677778888',
+        'CARD_TYPE'
+      );
+      expect(screen.queryByRole('button', { name: /Delete column CARD_TYPE/i })).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole('button', { name: /^Undo Column$/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /^Undo Column$/i }));
+    await waitFor(() => {
+      expect(wsSvc.restoreComparisonColumn).toHaveBeenCalledWith(
+        'ws_1111222233334444',
+        'cmp_5555666677778888',
+        'CARD_TYPE'
+      );
+      expect(screen.getByRole('button', { name: /Delete column CARD_TYPE/i })).toBeInTheDocument();
     });
 
     // Download Missing Excel & Missing PDF
@@ -474,10 +574,130 @@ describe('EXCELCOMPARE Master-to-Secondary Missing Records Workflow', () => {
     const printHeaders = screen
       .getAllByRole('columnheader')
       .map((h) => h.textContent?.trim());
-    expect(printHeaders).toEqual(['SL No.', 'File A Row No.', 'PRC_NO', 'NAME', 'CARD_TYPE']);
+    expect(printHeaders).toEqual([
+      'SL No.',
+      'File A Row No.',
+      'PRC_NO',
+      'NAME',
+      'CARD_TYPE',
+      'QTY_ENTITLED',
+      'QTY_ISSUED',
+      'ISSUED_DT',
+      'UPLOAD_TYPE',
+    ]);
 
     fireEvent.click(screen.getByRole('button', { name: /Print \/ Save as PDF/i }));
     expect(printSpy).toHaveBeenCalled();
     printSpy.mockRestore();
+  });
+
+  it('plays cinematic intro on first visit and transitions smoothly to Dashboard without replaying on sidebar navigation or refresh', async () => {
+    vi.useFakeTimers();
+    sessionStorage.clear();
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+
+    // 1. First visit shows cinematic intro & tagline
+    const introRegion = screen.getByRole('region', { name: /ExcelCompare launch intro/i });
+    expect(introRegion).toBeInTheDocument();
+    expect(screen.getByText(/COMPARE SMARTER\./i)).toBeInTheDocument();
+    expect(screen.getByText(/FIND WHAT'S MISSING\./i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Skip Intro/i })).toBeInTheDocument();
+
+    // 2. Advances ~3.5s -> fades out, marks sessionStorage, unmounts intro & reveals Dashboard
+    await vi.advanceTimersByTimeAsync(3600);
+    expect(
+      screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
+    ).not.toBeInTheDocument();
+    expect(sessionStorage.getItem('excelcompare.intro_seen.v1')).toBe('1');
+    expect(screen.getByText('Master-to-Secondary Excel Comparison')).toBeInTheDocument();
+
+    // 3. Navigating across Sidebar pages never replays the intro
+    vi.useRealTimers();
+    const sidebarNav = screen.getByRole('navigation', { name: /Main Navigation/i });
+    fireEvent.click(within(sidebarNav).getByRole('link', { name: /^Compare Files$/i }));
+    await waitFor(() => {
+      expect(screen.getByText('FILE A – MAIN / MASTER FILE')).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
+    ).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('link', { name: /^Comparison History$/i }));
+    await waitFor(() => {
+      expect(screen.getByText('DailySaleRegister_23_.xls')).toBeInTheDocument();
+    });
+    expect(
+      screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
+    ).not.toBeInTheDocument();
+
+    // 4. Refresh within the same browser session skips the intro automatically
+    unmount();
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    expect(
+      screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
+    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Master-to-Secondary Excel Comparison')).toBeInTheDocument();
+    });
+  });
+
+  it('supports Skip Intro immediately and respects prefers-reduced-motion', async () => {
+    vi.useFakeTimers();
+    sessionStorage.clear();
+
+    const { unmount } = render(
+      <MemoryRouter initialEntries={['/']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    expect(
+      screen.getByRole('region', { name: /ExcelCompare launch intro/i })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Skip Intro/i }));
+    await vi.advanceTimersByTimeAsync(400);
+    expect(
+      screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
+    ).not.toBeInTheDocument();
+    expect(sessionStorage.getItem('excelcompare.intro_seen.v1')).toBe('1');
+    unmount();
+    vi.useRealTimers();
+
+    // Reduced-motion skips intro even with clean sessionStorage
+    sessionStorage.clear();
+    Object.defineProperty(window, 'matchMedia', {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query.includes('prefers-reduced-motion'),
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/']}>
+        <AppRoutes />
+      </MemoryRouter>
+    );
+    expect(
+      screen.queryByRole('region', { name: /ExcelCompare launch intro/i })
+    ).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Master-to-Secondary Excel Comparison')).toBeInTheDocument();
+    });
   });
 });
