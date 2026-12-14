@@ -19,6 +19,7 @@ from app.core.config import Settings
 from app.core.exceptions import (
     FileSecurityError,
     NotFoundAppError,
+    ServiceUnavailableError,
     ValidationAppError,
     WorkspaceExpiredError,
 )
@@ -128,10 +129,24 @@ class WorkspaceService:
         self._blob_storage = blob_storage or create_blob_storage_backend(
             base_temp_dir=settings.resolved_temp_dir,
             blob_read_write_token=settings.blob_read_write_token,
+            blob_store_id=settings.blob_store_id,
+            vercel_oidc_token=settings.vercel_oidc_token,
+            vercel_oidc_token_file=settings.vercel_oidc_token_file,
+            is_production=settings.is_production,
+            is_vercel=settings.is_vercel,
+            allow_unconfigured_in_production=True,
         )
 
     def create_workspace(self) -> WorkspaceCreateResponse:
         """Provision a fresh isolated workspace backed by DB persistence + private storage."""
+        if self._blob_storage.mode == "unconfigured":
+            raise ServiceUnavailableError(
+                message=(
+                    self._settings.blob_configuration_error()
+                    or "Private Vercel Blob storage is not configured."
+                ),
+                code="BLOB_STORAGE_UNCONFIGURED",
+            )
         base_dir = self._settings.resolved_temp_dir
         base_dir.mkdir(parents=True, exist_ok=True)
         cleanup_expired_temp_files(base_dir, self._settings.temp_file_ttl_seconds)
@@ -1423,9 +1438,15 @@ class WorkspaceService:
             logger.warning("Failed to update ComparisonJob missing_count: %s", exc)
 
     def get_comparison_history(self, limit: int = 50) -> ComparisonHistoryResponse:
-        """Return chronological list of saved File A vs File B comparisons from SQLite."""
+        """Return chronological list of saved File A vs File B comparisons from the database."""
         if self._session_factory is None:
-            return ComparisonHistoryResponse(items=[])
+            raise ServiceUnavailableError(
+                message=(
+                    self._settings.database_configuration_error
+                    or "Comparison history database is unavailable."
+                ),
+                code="DATABASE_UNAVAILABLE",
+            )
         with self._session_factory() as session:
             jobs = (
                 session.query(ComparisonJob)

@@ -4,7 +4,9 @@ export interface DatabaseHealth {
 }
 
 export interface StorageHealth {
-  mode: 'vercel_blob' | 'local_temp' | string;
+  mode: 'vercel_blob' | 'local_temp' | 'unconfigured' | string;
+  configured?: boolean;
+  auth_mode?: 'read_write_token' | 'oidc' | 'local_temp' | 'unconfigured' | string;
   direct_upload_enabled: boolean;
   direct_upload_threshold_mb: number;
 }
@@ -26,6 +28,10 @@ export interface HealthResponse {
   database: DatabaseHealth;
   storage?: StorageHealth | null;
   upload_policy: UploadPolicySummary;
+  postgres_configured?: boolean;
+  postgres_reachable?: boolean;
+  blob_configured?: boolean;
+  configuration_errors?: string[];
 }
 
 export interface ErrorDetail {

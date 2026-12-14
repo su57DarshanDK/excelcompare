@@ -27,6 +27,15 @@ def _ensure_sqlite_directory(database_url: str) -> None:
 def create_db_engine(settings: Settings) -> Engine:
     """Create a SQLAlchemy engine configured for SQLite (local) or PostgreSQL (Vercel)."""
     db_url = settings.resolved_database_url
+    if not db_url:
+        raise ValueError(
+            settings.database_configuration_error
+            or "Database URL is not configured."
+        )
+    if settings.is_production and db_url.startswith("sqlite"):
+        raise ValueError(
+            "SQLite is disabled in production/Vercel. Configure a valid PostgreSQL URL."
+        )
     _ensure_sqlite_directory(db_url)
 
     is_sqlite = db_url.startswith("sqlite")

@@ -7,6 +7,8 @@ from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.logging import request_id_ctx
@@ -108,6 +110,23 @@ class WorkbookProcessingError(AppError):
         )
 
 
+class ServiceUnavailableError(AppError):
+    """Raised when required backing services (PostgreSQL or private Blob) are unavailable."""
+
+    def __init__(
+        self,
+        message: str,
+        code: str = "SERVICE_UNAVAILABLE",
+        details: Optional[List[ErrorDetail]] = None,
+    ) -> None:
+        super().__init__(
+            message=message,
+            code=code,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            details=details,
+        )
+
+
 def _build_error_payload(
     code: str,
     message: str,
@@ -167,6 +186,24 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content=_build_error_payload(code=code, message=detail_msg),
+        )
+
+    @app.exception_handler(OperationalError)
+    @app.exception_handler(InterfaceError)
+    @app.exception_handler(SQLAlchemyTimeoutError)
+    async def handle_database_unavailable_error(
+        _request: Request, exc: Exception
+    ) -> JSONResponse:
+        logger.error("Database connectivity error [%s]", type(exc).__name__)
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content=_build_error_payload(
+                code="DATABASE_UNAVAILABLE",
+                message=(
+                    "Database is currently unavailable. Please verify PostgreSQL "
+                    "configuration and connectivity."
+                ),
+            ),
         )
 
     @app.exception_handler(Exception)

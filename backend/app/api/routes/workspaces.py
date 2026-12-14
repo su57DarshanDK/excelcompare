@@ -37,6 +37,9 @@ router = APIRouter(prefix="/workspaces", tags=["Workspaces & Workbooks"])
 
 
 def _get_workspace_service(request: Request) -> WorkspaceService:
+    require_db = getattr(request.app.state, "require_database_ready", None)
+    if callable(require_db):
+        require_db()
     return request.app.state.workspace_service
 
 

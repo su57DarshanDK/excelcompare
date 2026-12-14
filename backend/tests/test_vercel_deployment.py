@@ -219,7 +219,7 @@ def test_stateless_serverless_workflow_across_cold_starts_real_excel_exports_und
     def build_cold_app(invocation_idx: int) -> FastAPI:
         inv_tmp = tmp_path / f"ephemeral_tmp_{invocation_idx}"
         settings = Settings(
-            environment="production",
+            environment="test",
             debug=False,
             log_level="WARNING",
             database_url=f"sqlite:///{shared_db.as_posix()}",

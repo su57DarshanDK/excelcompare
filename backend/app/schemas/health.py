@@ -16,7 +16,18 @@ class DatabaseHealth(BaseModel):
 class StorageHealth(BaseModel):
     """Private file storage runtime metadata."""
 
-    mode: str = Field(..., description="Storage backend mode (vercel_blob or local_temp).")
+    mode: str = Field(
+        ...,
+        description="Storage backend mode (vercel_blob, local_temp, or unconfigured).",
+    )
+    configured: bool = Field(
+        default=True,
+        description="Whether storage credentials/backend are properly configured for this environment.",
+    )
+    auth_mode: str = Field(
+        default="local_temp",
+        description="Authentication mode (read_write_token, oidc, local_temp, or unconfigured).",
+    )
     direct_upload_enabled: bool = Field(
         default=False,
         description="Whether >4MB files use private direct-to-Blob upload on Vercel.",
@@ -59,3 +70,19 @@ class HealthResponse(BaseModel):
     database: DatabaseHealth
     upload_policy: UploadPolicySummary
     storage: StorageHealth | None = None
+    postgres_configured: bool = Field(
+        default=False,
+        description="Whether a valid PostgreSQL connection URL is configured.",
+    )
+    postgres_reachable: bool = Field(
+        default=False,
+        description="Whether PostgreSQL responded to a live connectivity check.",
+    )
+    blob_configured: bool = Field(
+        default=False,
+        description="Whether private Vercel Blob storage credentials are configured.",
+    )
+    configuration_errors: List[str] = Field(
+        default_factory=list,
+        description="Missing or invalid configuration requirements preventing healthy operation.",
+    )
