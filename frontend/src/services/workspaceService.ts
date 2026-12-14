@@ -1,17 +1,16 @@
 import {
   apiDelete,
   apiDownloadBlob,
+  apiDownloadBlobPost,
   apiGet,
   apiPost,
   apiUploadWithProgress,
 } from './apiClient';
-import { fetchHealthStatus } from './healthService';
 import type {
   AutoCompareRequest,
   AutoCompareResponse,
   ClassificationFilter,
   ColumnMutationResponse,
-  ComparisonHistoryResponse,
   ComparisonRecord,
   ComparisonSummaryResponse,
   ConfigurationValidationResponse,
@@ -22,6 +21,8 @@ import type {
   ResultMutationResponse,
   SheetsListResponse,
   StagedWorkbookSummary,
+  StatelessCompareResponse,
+  StatelessExportRequest,
   WorkbookDeleteResponse,
   WorkbookSlot,
   WorkspaceConfigurationRequest,
@@ -30,55 +31,67 @@ import type {
   WorksheetPreviewResponse,
 } from '../types/api';
 
-const DEFAULT_DIRECT_UPLOAD_THRESHOLD_BYTES = 4 * 1024 * 1024;
+export function inspectWorkbookStateless(
+  slot: WorkbookSlot,
+  file: File,
+  onProgress?: (percent: number) => void
+): Promise<StagedWorkbookSummary> {
+  const formData = new FormData();
+  formData.append('slot', slot);
+  formData.append('file', file);
+  return apiUploadWithProgress<StagedWorkbookSummary>(
+    '/stateless/inspect',
+    formData,
+    onProgress
+  );
+}
+
+export function autoCompareStateless(params: {
+  fileA: File;
+  fileB: File;
+  fileASheet?: string | null;
+  fileBSheet?: string | null;
+  identifierColumn?: string | null;
+}): Promise<StatelessCompareResponse> {
+  const formData = new FormData();
+  formData.append('file_a', params.fileA);
+  formData.append('file_b', params.fileB);
+  if (params.fileASheet) formData.append('file_a_sheet', params.fileASheet);
+  if (params.fileBSheet) formData.append('file_b_sheet', params.fileBSheet);
+  if (params.identifierColumn) formData.append('identifier_column', params.identifierColumn);
+  return apiUploadWithProgress<StatelessCompareResponse>('/stateless/compare', formData);
+}
+
+export function exportStatelessXlsx(
+  payload: StatelessExportRequest
+): Promise<{ blob: Blob; filename: string }> {
+  return apiDownloadBlobPost(
+    '/stateless/export/xlsx',
+    payload,
+    `excelcompare_missing_${payload.comparison_id}.xlsx`
+  );
+}
+
+export function exportStatelessPdf(
+  payload: StatelessExportRequest
+): Promise<{ blob: Blob; filename: string }> {
+  return apiDownloadBlobPost(
+    '/stateless/export/pdf',
+    payload,
+    `excelcompare_missing_${payload.comparison_id}.pdf`
+  );
+}
 
 export function createWorkspace(): Promise<WorkspaceCreateResponse> {
   return apiPost<WorkspaceCreateResponse>('/workspaces');
 }
 
-export async function uploadWorkbookToWorkspace(
+export function uploadWorkbookToWorkspace(
   workspaceId: string,
   slot: WorkbookSlot,
   file: File,
   onProgress?: (percent: number) => void
 ): Promise<StagedWorkbookSummary> {
-  if (file.size > DEFAULT_DIRECT_UPLOAD_THRESHOLD_BYTES) {
-    try {
-      const { data: health } = await fetchHealthStatus();
-      const thresholdBytes =
-        (health.storage?.direct_upload_threshold_mb ?? 4) * 1024 * 1024;
-      if (health.storage?.direct_upload_enabled && file.size > thresholdBytes) {
-        const { upload } = await import('@vercel/blob/client');
-        const safeLeaf = file.name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120) || 'workbook.xlsx';
-        const blobResult = await upload(`direct-uploads/${safeLeaf}`, file, {
-          access: 'private',
-          handleUploadUrl: '/api/blob/upload',
-          multipart: file.size > 8 * 1024 * 1024,
-          onUploadProgress: (progressEvent) => {
-            if (onProgress) {
-              const pct = Math.min(95, Math.max(5, Math.round(progressEvent.percentage * 0.95)));
-              onProgress(pct);
-            }
-          },
-        });
-        onProgress?.(98);
-        const summary = await apiPost<StagedWorkbookSummary>(
-          `/workspaces/${encodeURIComponent(workspaceId)}/workbooks/from-blob`,
-          {
-            slot,
-            blob_url: blobResult.url,
-            original_filename: file.name,
-            size_bytes: file.size,
-          }
-        );
-        onProgress?.(100);
-        return summary;
-      }
-    } catch {
-      // Fall through to standard upload if health check or direct upload check fails in non-Vercel envs
-    }
-  }
-
   const formData = new FormData();
   formData.append('slot', slot);
   formData.append('file', file);
@@ -292,12 +305,6 @@ export function getPrintReportData(
   const qs = buildExportQuery(params);
   return apiGet<PrintReportDataResponse>(
     `/workspaces/${encodeURIComponent(workspaceId)}/comparisons/${encodeURIComponent(comparisonId)}/export/print-data${qs}`
-  );
-}
-
-export function getComparisonHistory(limit = 50): Promise<ComparisonHistoryResponse> {
-  return apiGet<ComparisonHistoryResponse>(
-    `/comparisons/history?limit=${encodeURIComponent(String(limit))}`
   );
 }
 

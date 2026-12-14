@@ -1,4 +1,4 @@
-"""Tests for one-way File A (Master) vs File B (Secondary) missing records, numbering, exports & history."""
+"""Tests for one-way File A (Master) vs File B (Secondary) missing records, numbering & exports."""
 
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -135,23 +135,12 @@ def test_one_way_master_missing_records_dual_numbering_sort_filter_delete_undo_a
     assert [r["sl_no"] for r in after_del["items"]] == [1, 2]
     assert [r["file_a_row"] for r in after_del["items"]] == [4, 6]
 
-    # History endpoint reflects synced missing_records_count (2)
-    hist_after_del = client.get("/api/comparisons/history").json()
-    entry = next(h for h in hist_after_del["items"] if h["comparison_id"] == cmp_id)
-    assert entry["file_a_filename"] == "Master.xlsx"
-    assert entry["file_b_filename"] == "Secondary.xlsx"
-    assert entry["missing_records_count"] == 2
-
     # Undo restores row 5 cleanly
     undo_resp = client.post(
         f"/api/workspaces/{ws_id}/comparisons/{cmp_id}/results/{row5_id}/restore"
     )
     assert undo_resp.status_code == 200
     assert undo_resp.json()["summary"]["missing_records"] == 3
-
-    hist_after_undo = client.get("/api/comparisons/history").json()
-    entry_undo = next(h for h in hist_after_undo["items"] if h["comparison_id"] == cmp_id)
-    assert entry_undo["missing_records_count"] == 3
 
     # Print data returns strictly missing records with SL No. 1, 2, 3 and File A Row No. 4, 5, 6
     print_resp = client.get(f"/api/workspaces/{ws_id}/comparisons/{cmp_id}/export/print-data")
@@ -354,14 +343,7 @@ def test_complete_record_deletion_and_undo_across_all_7_columns_and_exports(
     assert [r["sl_no"] for r in pdata_del["records"]] == [1, 2]
     assert [r["file_a_row"] for r in pdata_del["records"]] == [3, 5]
 
-    # 5. History count reflects 2 missing
-    hist_del = next(
-        h for h in client.get("/api/comparisons/history").json()["items"]
-        if h["comparison_id"] == cmp_id
-    )
-    assert hist_del["missing_records_count"] == 2
-
-    # 6. Undo restores complete RC007 record back into its original position (Row 4, between Row 3 & Row 5)
+    # 5. Undo restores complete RC007 record back into its original position (Row 4, between Row 3 & Row 5)
     undo_res = client.post(
         f"/api/workspaces/{ws_id}/comparisons/{cmp_id}/results/{rc007['result_id']}/restore"
     )
@@ -407,12 +389,6 @@ def test_complete_record_deletion_and_undo_across_all_7_columns_and_exports(
     assert [r["original_key_display"] for r in pdata_restored["records"]] == ["RC003", "RC007", "RC014"]
     assert [r["sl_no"] for r in pdata_restored["records"]] == [1, 2, 3]
     assert [r["file_a_row"] for r in pdata_restored["records"]] == [3, 4, 5]
-
-    hist_restored = next(
-        h for h in client.get("/api/comparisons/history").json()["items"]
-        if h["comparison_id"] == cmp_id
-    )
-    assert hist_restored["missing_records_count"] == 3
 
 
 def test_delete_column_protected_columns_restore_exact_order_and_row_plus_column_same_session(

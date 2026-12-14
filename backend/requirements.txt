@@ -7,13 +7,6 @@ python-multipart==0.0.20
 pydantic==2.10.4
 pydantic-settings==2.7.1
 
-# Database (SQLite local dev + PostgreSQL via psycopg v3 in production)
-sqlalchemy==2.0.37
-psycopg[binary]==3.3.10
-
-# Private Object Storage (Vercel Blob)
-vercel-blob==0.6.4
-
 # Excel & Reporting
 openpyxl==3.1.5
 xlrd==2.0.1

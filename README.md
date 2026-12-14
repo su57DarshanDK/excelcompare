@@ -2,17 +2,16 @@
 
 **Enterprise One-Way Master-to-Secondary Excel Reconciliation Platform**
 
-EXCELCOMPARE compares a **File A (Main / Master)** workbook against a **File B (Secondary)** workbook (`.xlsx`, binary BIFF `.xls`, or HTML-table `.xls` exports), identifies every record in File A that is missing from File B, displays sequential **`SL No.`** alongside immutable **`File A Row No.`**, supports complete row & column deletion with immediate Undo, tracks **Comparison History**, and exports Excel, PDF, and Print reports — without ever modifying or publicly exposing original uploaded Excel workbooks.
+EXCELCOMPARE compares a **File A (Main / Master)** workbook against a **File B (Secondary)** workbook (`.xlsx`, binary BIFF `.xls`, or HTML-table `.xls` exports), identifies every record in File A that is missing from File B, displays sequential **`SL No.`** alongside immutable **`File A Row No.`**, supports complete row & column deletion with immediate Undo, and exports Excel, PDF, and Print reports — processing uploaded workbooks temporarily without permanently storing uploaded files or comparison results.
 
 ---
 
 ## Technology Stack
 
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Three.js (`TubeCursorScene`), Canvas 2D (`KineticGrid`), Lucide React
-- **Backend:** Python, FastAPI, Pydantic Settings, SQLAlchemy, OpenPyXL, xlrd, ReportLab
-- **Database:** SQLite (local development) / PostgreSQL via Vercel Marketplace (production)
-- **Private File Storage:** Local isolated temp directory (dev) / Private Vercel Blob (`access="private"`, production)
-- **Single-Platform Deployment:** Vercel (Static Vite SPA + Python FastAPI Serverless Functions + Private Vercel Blob)
+- **Backend:** Python, FastAPI, Pydantic Settings, OpenPyXL, xlrd, ReportLab
+- **Processing Model:** Stateless / temporary isolated workspaces (`backend/tmp/` locally, `/tmp/` on Vercel) with automatic TTL cleanup and zero persistent database or object storage
+- **Single-Platform Deployment:** Vercel (Static Vite SPA + Python FastAPI Serverless Functions)
 
 ---
 
@@ -21,37 +20,33 @@ EXCELCOMPARE compares a **File A (Main / Master)** workbook against a **File B (
 ```text
 ExcelCompare/
 ├── api/
-│   ├── index.py                  # Vercel Python FastAPI ASGI entrypoint
-│   └── blob_upload.mjs           # Vercel Blob private direct-upload token handler (>4 MB files)
+│   └── index.py                  # Vercel Python FastAPI ASGI entrypoint
 ├── frontend/
 │   └── src/
 │       ├── assets/               # Brand mark SVG
 │       ├── components/           # KineticGrid, TubeCursorScene, WorkbookDropzone, MissingRecordsView, ui/
 │       ├── hooks/                # Theme & backend health hooks
-│       ├── layouts/              # Responsive 3-item Pearl Platinum sidebar & shell
-│       ├── pages/                # Dashboard, Compare Files, Comparison History, Print Report
-│       └── services/             # Typed /api HTTP client & private Blob upload integration
+│       ├── layouts/              # Responsive 2-item Pearl Platinum sidebar & shell
+│       ├── pages/                # Dashboard, Compare Files, Print Report
+│       └── services/             # Typed /api HTTP client
 ├── backend/
 │   ├── app/
-│   │   ├── api/                  # FastAPI routers (/api/health, /api/workspaces/*, /api/comparisons/history)
+│   │   ├── api/                  # FastAPI routers (/api/health, /api/workspaces/*)
 │   │   ├── comparison/           # Key normalization, auto-matcher & comparison orchestrator
 │   │   ├── core/                 # Config, logging, exceptions, signature security
-│   │   ├── database/             # SQLite + PostgreSQL engine, session factory, health checks
 │   │   ├── exporters/            # OpenPyXL (.xlsx) & ReportLab (.pdf) exporters
-│   │   ├── models/               # ComparisonJob, WorkspaceSession, ComparisonArtifact ORM models
 │   │   ├── schemas/              # Pydantic request/response contracts
-│   │   ├── services/             # File boundary, workbook reader & persistent workspace manager
-│   │   └── storage/              # Private Vercel Blob & local temp storage abstractions
+│   │   └── services/             # File boundary, workbook reader & temporary workspace manager
 │   └── tests/                    # Pytest suite
 ├── docs/
-│   ├── VERCEL_DEPLOYMENT.md      # Single-project Vercel deployment & Marketplace setup guide
+│   ├── VERCEL_DEPLOYMENT.md      # Single-project Vercel deployment guide
 │   ├── ARCHITECTURE.md
 │   ├── API_SPECIFICATION.md
 │   ├── COMPARISON_LOGIC.md
 │   └── DEVELOPMENT_ROADMAP.md
-├── vercel.json                   # Build config, Python/Node functions, /api/* & SPA rewrites
+├── vercel.json                   # Build config, Python function, /api/* & SPA rewrites
 ├── requirements.txt              # Lean Vercel production Python dependencies
-└── package.json                  # Root Node dependencies (@vercel/blob)
+└── package.json
 ```
 
 ---

@@ -19,15 +19,19 @@ import {
   deleteComparisonResultRow,
   downloadComparisonPdf,
   downloadComparisonXlsx,
+  exportStatelessPdf,
+  exportStatelessXlsx,
   getComparisonResults,
   restoreComparisonColumn,
   restoreComparisonResultRow,
 } from '../services/workspaceService';
+import { PRINT_REPORT_FALLBACK_KEY } from '../pages/PrintReportPage';
 import type {
   ComparisonRecord,
   ComparisonSummary,
   ComparisonSummaryResponse,
   PaginatedComparisonResultsResponse,
+  PrintReportDataResponse,
 } from '../types/api';
 import { cn } from '../utils/cn';
 import { Badge } from './ui/Badge';
@@ -40,6 +44,8 @@ interface MissingRecordsViewProps {
   identifierColumn: string;
   file1Name: string;
   file2Name: string;
+  initialMissingRecords?: ComparisonRecord[];
+  initialColumns?: string[];
   onSummaryChange: (nextSummary: ComparisonSummary) => void;
 }
 
@@ -60,8 +66,11 @@ export function MissingRecordsView({
   identifierColumn,
   file1Name,
   file2Name,
+  initialMissingRecords,
+  initialColumns,
   onSummaryChange,
 }: MissingRecordsViewProps) {
+  const isStateless = initialMissingRecords !== undefined;
   const navigate = useNavigate();
   const { comparison_id: comparisonId, summary } = comparison;
 
@@ -70,9 +79,37 @@ export function MissingRecordsView({
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [page, setPage] = useState(1);
 
+  const [statelessRecords, setStatelessRecords] = useState<ComparisonRecord[]>(
+    () => initialMissingRecords ?? []
+  );
+  const [deletedRowEntries, setDeletedRowEntries] = useState<
+    Record<string, { index: number; record: ComparisonRecord }>
+  >({});
+  const [visibleColumns, setVisibleColumns] = useState<string[]>(() => {
+    if (initialColumns && initialColumns.length > 0) return initialColumns;
+    const cols: string[] = [];
+    const seen = new Set<string>();
+    for (const rec of initialMissingRecords ?? []) {
+      if (!rec.file_a_original) continue;
+      for (const k of Object.keys(rec.file_a_original)) {
+        if (!seen.has(k)) {
+          seen.add(k);
+          cols.push(k);
+        }
+      }
+    }
+    if (identifierColumn && seen.has(identifierColumn)) {
+      return [identifierColumn, ...cols.filter((c) => c !== identifierColumn)];
+    }
+    return cols;
+  });
+  const [deletedColumnsMap, setDeletedColumnsMap] = useState<
+    Record<string, { index: number }>
+  >({});
+
   const [resultsData, setResultsData] =
     useState<PaginatedComparisonResultsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(!isStateless);
   const [error, setError] = useState<string | null>(null);
 
   const [exportingKind, setExportingKind] = useState<'xlsx' | 'pdf' | null>(null);
@@ -93,7 +130,42 @@ export function MissingRecordsView({
 
   const pageSize = 50;
 
+  useEffect(() => {
+    if (!isStateless) return;
+    setStatelessRecords(initialMissingRecords ?? []);
+    setDeletedRowEntries({});
+    setDeletedColumnsMap({});
+    setLastDeleted(null);
+    setLastDeletedCol(null);
+    setPage(1);
+    setSearchQuery('');
+    setSortBy('');
+    setSortDir('asc');
+
+    if (initialColumns && initialColumns.length > 0) {
+      setVisibleColumns(initialColumns);
+    } else {
+      const cols: string[] = [];
+      const seen = new Set<string>();
+      for (const rec of initialMissingRecords ?? []) {
+        if (!rec.file_a_original) continue;
+        for (const k of Object.keys(rec.file_a_original)) {
+          if (!seen.has(k)) {
+            seen.add(k);
+            cols.push(k);
+          }
+        }
+      }
+      setVisibleColumns(
+        identifierColumn && seen.has(identifierColumn)
+          ? [identifierColumn, ...cols.filter((c) => c !== identifierColumn)]
+          : cols
+      );
+    }
+  }, [isStateless, comparisonId, initialMissingRecords, initialColumns, identifierColumn]);
+
   const fetchMissingRecords = useCallback(async () => {
+    if (isStateless) return;
     setLoading(true);
     setError(null);
     try {
@@ -116,17 +188,119 @@ export function MissingRecordsView({
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, comparisonId, searchQuery, sortBy, sortDir, page]);
+  }, [isStateless, workspaceId, comparisonId, searchQuery, sortBy, sortDir, page]);
 
   useEffect(() => {
-    void fetchMissingRecords();
-  }, [fetchMissingRecords]);
+    if (!isStateless) {
+      void fetchMissingRecords();
+    }
+  }, [isStateless, fetchMissingRecords]);
 
-  const items = resultsData?.items ?? [];
+  const statelessOrderedCols = useMemo(() => {
+    if (!isStateless) return [];
+    if (identifierColumn && visibleColumns.includes(identifierColumn)) {
+      return [
+        identifierColumn,
+        ...visibleColumns.filter((c) => c !== identifierColumn),
+      ];
+    }
+    return visibleColumns;
+  }, [isStateless, visibleColumns, identifierColumn]);
+
+  const statelessFilteredSortedRecords = useMemo(() => {
+    if (!isStateless) return [];
+    const term = searchQuery.trim().toLowerCase();
+    const filtered = statelessRecords.filter((rec) => {
+      if (!term) return true;
+      if (
+        rec.original_key_display.toLowerCase().includes(term) ||
+        rec.reason.toLowerCase().includes(term)
+      ) {
+        return true;
+      }
+      if (rec.file_a_original) {
+        for (const col of statelessOrderedCols) {
+          const v = rec.file_a_original[col];
+          if (v !== undefined && String(v).toLowerCase().includes(term)) {
+            return true;
+          }
+        }
+      }
+      return false;
+    });
+
+    const sorted = [...filtered];
+    if (sortBy === 'file_a_row') {
+      sorted.sort((a, b) => {
+        const cmp = (a.file_a_row ?? 0) - (b.file_a_row ?? 0);
+        return sortDir === 'desc' ? -cmp : cmp;
+      });
+    } else if (sortBy) {
+      sorted.sort((a, b) => {
+        const va = String(a.file_a_original?.[sortBy] ?? '');
+        const vb = String(b.file_a_original?.[sortBy] ?? '');
+        const cmp = va.localeCompare(vb, undefined, {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        return sortDir === 'desc' ? -cmp : cmp;
+      });
+    }
+
+    return sorted.map((rec, idx) => ({
+      ...rec,
+      sl_no: idx + 1,
+      file_a_original: rec.file_a_original
+        ? Object.fromEntries(
+            statelessOrderedCols
+              .filter((c) => c in rec.file_a_original!)
+              .map((c) => [c, rec.file_a_original![c]])
+          )
+        : null,
+    }));
+  }, [
+    isStateless,
+    statelessRecords,
+    statelessOrderedCols,
+    searchQuery,
+    sortBy,
+    sortDir,
+  ]);
+
+  const effectiveResultsData = useMemo<PaginatedComparisonResultsResponse | null>(() => {
+    if (!isStateless) return resultsData;
+    const total = statelessFilteredSortedRecords.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const start = (safePage - 1) * pageSize;
+    return {
+      comparison_id: comparisonId,
+      workspace_id: workspaceId,
+      page: safePage,
+      page_size: pageSize,
+      total_items: statelessRecords.length,
+      filtered_items: total,
+      total_pages: totalPages,
+      items: statelessFilteredSortedRecords.slice(start, start + pageSize),
+    };
+  }, [
+    isStateless,
+    resultsData,
+    statelessFilteredSortedRecords,
+    statelessRecords.length,
+    comparisonId,
+    workspaceId,
+    page,
+  ]);
+
+  const items = effectiveResultsData?.items ?? [];
 
   // Preserve strict File A column order:
   // 1. SL No. | 2. File A Row No. | 3. Original identification column | 4+. Remaining File A columns
   const orderedFileACols = useMemo(() => {
+    if (isStateless) {
+      return statelessOrderedCols;
+    }
     const rawCols: string[] = [];
     const seen = new Set<string>();
     for (const rec of items) {
@@ -142,7 +316,7 @@ export function MissingRecordsView({
       return [identifierColumn, ...rawCols.filter((c) => c !== identifierColumn)];
     }
     return rawCols;
-  }, [items, identifierColumn]);
+  }, [isStateless, statelessOrderedCols, items, identifierColumn]);
 
   useEffect(() => {
     if (orderedFileACols.length === 0) {
@@ -169,6 +343,36 @@ export function MissingRecordsView({
   const handleConfirmDelete = async () => {
     if (!confirmDeleteRec) return;
     const target = confirmDeleteRec;
+
+    if (isStateless) {
+      const idx = statelessRecords.findIndex((r) => r.result_id === target.result_id);
+      if (idx === -1) {
+        setConfirmDeleteRec(null);
+        return;
+      }
+      const originalRecord = statelessRecords[idx];
+      const nextRecords = [
+        ...statelessRecords.slice(0, idx),
+        ...statelessRecords.slice(idx + 1),
+      ];
+      setStatelessRecords(nextRecords);
+      setDeletedRowEntries((prev) => ({
+        ...prev,
+        [target.result_id]: { index: idx, record: originalRecord },
+      }));
+      setConfirmDeleteRec(null);
+      setLastDeleted({
+        resultId: target.result_id,
+        keyDisplay: target.original_key_display || '(Blank)',
+        fileARow: target.file_a_row,
+      });
+      onSummaryChange({
+        ...summary,
+        missing_records: nextRecords.length,
+      });
+      return;
+    }
+
     setMutatingRowId(target.result_id);
     setError(null);
     try {
@@ -195,6 +399,34 @@ export function MissingRecordsView({
 
   const handleUndoDelete = async () => {
     if (!lastDeleted) return;
+
+    if (isStateless) {
+      const entry = deletedRowEntries[lastDeleted.resultId];
+      if (!entry) return;
+      if (statelessRecords.some((r) => r.result_id === lastDeleted.resultId)) {
+        setLastDeleted(null);
+        return;
+      }
+      const insertIdx = Math.max(0, Math.min(entry.index, statelessRecords.length));
+      const nextRecords = [
+        ...statelessRecords.slice(0, insertIdx),
+        entry.record,
+        ...statelessRecords.slice(insertIdx),
+      ];
+      setStatelessRecords(nextRecords);
+      setDeletedRowEntries((prev) => {
+        const copy = { ...prev };
+        delete copy[lastDeleted.resultId];
+        return copy;
+      });
+      setLastDeleted(null);
+      onSummaryChange({
+        ...summary,
+        missing_records: nextRecords.length,
+      });
+      return;
+    }
+
     setMutatingRowId(lastDeleted.resultId);
     setError(null);
     try {
@@ -216,6 +448,29 @@ export function MissingRecordsView({
   const handleConfirmDeleteColumn = async () => {
     if (!confirmDeleteCol) return;
     const targetCol = confirmDeleteCol;
+
+    if (isStateless) {
+      const normalized = targetCol.trim().toLowerCase().replace(/[\s_.]+/g, ' ').trim();
+      if (normalized === 'sl no' || normalized === 'file a row no' || normalized === 'file a row') {
+        setError(`Column '${targetCol}' is a protected report column and cannot be deleted.`);
+        setConfirmDeleteCol(null);
+        return;
+      }
+      const idx = visibleColumns.indexOf(targetCol);
+      if (idx === -1) {
+        setConfirmDeleteCol(null);
+        return;
+      }
+      setVisibleColumns((prev) => prev.filter((c) => c !== targetCol));
+      setDeletedColumnsMap((prev) => ({ ...prev, [targetCol]: { index: idx } }));
+      setConfirmDeleteCol(null);
+      setLastDeletedCol(targetCol);
+      if (sortBy === targetCol) {
+        setSortBy('');
+      }
+      return;
+    }
+
     setMutatingCol(targetCol);
     setError(null);
     try {
@@ -237,6 +492,27 @@ export function MissingRecordsView({
   const handleUndoDeleteColumn = async () => {
     if (!lastDeletedCol) return;
     const targetCol = lastDeletedCol;
+
+    if (isStateless) {
+      const info = deletedColumnsMap[targetCol];
+      if (!info) return;
+      if (!visibleColumns.includes(targetCol)) {
+        const insertIdx = Math.max(0, Math.min(info.index, visibleColumns.length));
+        setVisibleColumns((prev) => [
+          ...prev.slice(0, insertIdx),
+          targetCol,
+          ...prev.slice(insertIdx),
+        ]);
+      }
+      setDeletedColumnsMap((prev) => {
+        const copy = { ...prev };
+        delete copy[targetCol];
+        return copy;
+      });
+      setLastDeletedCol(null);
+      return;
+    }
+
     setMutatingCol(targetCol);
     setError(null);
     try {
@@ -253,13 +529,42 @@ export function MissingRecordsView({
   const handleDownload = async (kind: 'xlsx' | 'pdf') => {
     setExportingKind(kind);
     setExportError(null);
-    const params = {
-      classification: 'MISSING' as const,
-      search: searchQuery || undefined,
-      sortBy: sortBy || undefined,
-      sortDir: sortBy ? sortDir : undefined,
-    };
     try {
+      if (isStateless) {
+        const exportReq = {
+          comparison_id: comparisonId,
+          workspace_id: workspaceId,
+          baseline_filename: file1Name,
+          target_filename: file2Name,
+          identifier_column: identifierColumn,
+          columns: orderedFileACols,
+          deleted_columns: Object.keys(deletedColumnsMap),
+          summary,
+          configuration: {
+            ...comparison.configuration,
+            column_order: orderedFileACols,
+            deleted_columns: Object.keys(deletedColumnsMap),
+          },
+          field_rules: comparison.field_rules,
+          diagnostics: comparison.diagnostics,
+          created_at: comparison.created_at,
+          algorithm_version: comparison.algorithm_version,
+          records: statelessFilteredSortedRecords,
+        };
+        const { blob, filename } =
+          kind === 'xlsx'
+            ? await exportStatelessXlsx(exportReq)
+            : await exportStatelessPdf(exportReq);
+        triggerBrowserDownload(blob, filename);
+        return;
+      }
+
+      const params = {
+        classification: 'MISSING' as const,
+        search: searchQuery || undefined,
+        sortBy: sortBy || undefined,
+        sortDir: sortBy ? sortDir : undefined,
+      };
       const { blob, filename } =
         kind === 'xlsx'
           ? await downloadComparisonXlsx(workspaceId, comparisonId, params)
@@ -284,7 +589,43 @@ export function MissingRecordsView({
       qs.set('sortBy', sortBy);
       qs.set('sortDir', sortDir);
     }
-    navigate(`/workspaces/${workspaceId}/comparisons/${comparisonId}/print?${qs.toString()}`);
+    const targetUrl = `/workspaces/${workspaceId}/comparisons/${comparisonId}/print?${qs.toString()}`;
+    if (isStateless) {
+      const deletedCols = Object.keys(deletedColumnsMap);
+      const printReport: PrintReportDataResponse = {
+        title: `${file1Name || 'File A'} vs ${file2Name || 'File B'}`,
+        comparison_id: comparisonId,
+        workspace_id: workspaceId,
+        generated_at: new Date().toISOString(),
+        comparison_created_at: comparison.created_at,
+        algorithm_version: comparison.algorithm_version,
+        baseline_filename: file1Name,
+        target_filename: file2Name,
+        classification_filter: 'MISSING',
+        summary,
+        configuration: {
+          ...comparison.configuration,
+          column_order: orderedFileACols,
+          deleted_columns: deletedCols,
+        },
+        enabled_comparison_fields: [],
+        disabled_comparison_fields: comparison.disabled_comparison_fields ?? [],
+        field_rules: comparison.field_rules,
+        diagnostics: comparison.diagnostics,
+        duplicate_groups: comparison.duplicate_groups ?? [],
+        records: statelessFilteredSortedRecords.slice(0, 5000),
+        total_matching_records: statelessFilteredSortedRecords.length,
+        truncated: statelessFilteredSortedRecords.length > 5000,
+      };
+      try {
+        sessionStorage.setItem(PRINT_REPORT_FALLBACK_KEY, JSON.stringify(printReport));
+      } catch {
+        // Ignore sessionStorage quota issues; navigation state still carries it
+      }
+      navigate(targetUrl, { state: { printReport } });
+      return;
+    }
+    navigate(targetUrl);
   };
 
   const foundInBoth = summary.matched_records + summary.changed_records;
@@ -668,20 +1009,20 @@ export function MissingRecordsView({
           </table>
         </div>
 
-        {resultsData && resultsData.total_pages > 1 && (
+        {effectiveResultsData && effectiveResultsData.total_pages > 1 && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-200/80 px-4 py-3 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
             <span>
-              Page <strong className="text-zinc-900 dark:text-zinc-100">{resultsData.page}</strong> of{' '}
-              <strong className="text-zinc-900 dark:text-zinc-100">{resultsData.total_pages}</strong>{' '}
-              ({resultsData.filtered_items.toLocaleString()} missing records)
+              Page <strong className="text-zinc-900 dark:text-zinc-100">{effectiveResultsData.page}</strong> of{' '}
+              <strong className="text-zinc-900 dark:text-zinc-100">{effectiveResultsData.total_pages}</strong>{' '}
+              ({effectiveResultsData.filtered_items.toLocaleString()} missing records)
             </span>
             <div className="flex items-center gap-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={resultsData.page <= 1}
-                onClick={() => setPage(resultsData.page - 1)}
+                disabled={effectiveResultsData.page <= 1}
+                onClick={() => setPage(effectiveResultsData.page - 1)}
                 icon={<ChevronLeft className="h-3.5 w-3.5" />}
               >
                 Previous
@@ -690,8 +1031,8 @@ export function MissingRecordsView({
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={resultsData.page >= resultsData.total_pages}
-                onClick={() => setPage(resultsData.page + 1)}
+                disabled={effectiveResultsData.page >= effectiveResultsData.total_pages}
+                onClick={() => setPage(effectiveResultsData.page + 1)}
               >
                 Next
                 <ChevronRight className="ml-1 h-3.5 w-3.5" />

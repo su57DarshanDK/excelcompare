@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Loader2, Printer } from 'lucide-react';
 import { BrandMark } from '../assets/brandLogo';
 import { Button } from '../components/ui/Button';
@@ -7,21 +7,58 @@ import { getPrintReportData } from '../services/workspaceService';
 import type { PrintReportDataResponse } from '../types/api';
 import { formatUtcTimestamp } from '../utils/formatters';
 
+export const PRINT_REPORT_FALLBACK_KEY = 'excelcompare.print_report.v1';
+
+function loadSessionPrintFallback(comparisonId: string): PrintReportDataResponse | null {
+  try {
+    const raw = sessionStorage.getItem(PRINT_REPORT_FALLBACK_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PrintReportDataResponse;
+    return parsed?.comparison_id === comparisonId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 export function PrintReportPage() {
   const { workspaceId = '', comparisonId = '' } = useParams();
   const [searchParams] = useSearchParams();
+  const location = useLocation();
   const navigate = useNavigate();
 
   const search = searchParams.get('search') || '';
   const sortBy = searchParams.get('sortBy') || undefined;
   const sortDir = (searchParams.get('sortDir') as 'asc' | 'desc') || 'asc';
 
-  const [report, setReport] = useState<PrintReportDataResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+  const navStateReport =
+    (location.state as { printReport?: PrintReportDataResponse } | null)?.printReport ??
+    null;
+
+  const [report, setReport] = useState<PrintReportDataResponse | null>(
+    () => navStateReport || loadSessionPrintFallback(comparisonId)
+  );
+  const [loading, setLoading] = useState(() => !navStateReport && !loadSessionPrintFallback(comparisonId));
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!workspaceId || !comparisonId) return;
+    if (navStateReport && navStateReport.comparison_id === comparisonId) {
+      setReport(navStateReport);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    const fallback = loadSessionPrintFallback(comparisonId);
+    if (fallback) {
+      setReport(fallback);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+    if (!workspaceId || !comparisonId || workspaceId === 'stateless') {
+      setLoading(false);
+      setError('Print report data is no longer in browser memory. Please re-run the comparison.');
+      return;
+    }
     let cancelled = false;
     setLoading(true);
     setError(null);
@@ -49,7 +86,7 @@ export function PrintReportPage() {
     return () => {
       cancelled = true;
     };
-  }, [workspaceId, comparisonId, search, sortBy, sortDir]);
+  }, [workspaceId, comparisonId, search, sortBy, sortDir, navStateReport]);
 
   const idColumn = useMemo(() => {
     const idCols = report?.configuration?.identifier_columns;

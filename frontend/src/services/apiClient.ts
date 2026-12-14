@@ -135,16 +135,24 @@ export function apiDelete<T>(path: string, signal?: AbortSignal): Promise<T> {
   return apiRequest<T>('DELETE', path, undefined, signal);
 }
 
-export async function apiDownloadBlob(
+async function executeBlobDownload(
+  method: 'GET' | 'POST',
   path: string,
-  fallbackFilename: string
+  fallbackFilename: string,
+  body?: unknown
 ): Promise<{ blob: Blob; filename: string }> {
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 60000);
 
   try {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
     const response = await fetch(buildUrl(path), {
-      method: 'GET',
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
 
@@ -170,6 +178,21 @@ export async function apiDownloadBlob(
   } finally {
     window.clearTimeout(timeout);
   }
+}
+
+export function apiDownloadBlob(
+  path: string,
+  fallbackFilename: string
+): Promise<{ blob: Blob; filename: string }> {
+  return executeBlobDownload('GET', path, fallbackFilename);
+}
+
+export function apiDownloadBlobPost(
+  path: string,
+  body: unknown,
+  fallbackFilename: string
+): Promise<{ blob: Blob; filename: string }> {
+  return executeBlobDownload('POST', path, fallbackFilename, body);
 }
 
 export function apiUploadWithProgress<T>(

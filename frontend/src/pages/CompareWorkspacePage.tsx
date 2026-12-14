@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { AlertCircle, GitCompareArrows, Loader2, RotateCcw } from 'lucide-react';
 import { MissingRecordsView } from '../components/MissingRecordsView';
 import { Button } from '../components/ui/Button';
@@ -8,16 +8,14 @@ import {
   type WorkbookUploadSlotState,
 } from '../components/WorkbookDropzone';
 import type { BackendHealthState } from '../hooks/useBackendHealth';
+import { PRINT_REPORT_FALLBACK_KEY } from './PrintReportPage';
 import {
-  autoCompareWorkbooks,
-  createWorkspace,
-  deleteWorkbookFromWorkspace,
-  getComparisonSummary,
-  getWorkspaceWorkbooks,
-  uploadWorkbookToWorkspace,
+  autoCompareStateless,
+  inspectWorkbookStateless,
 } from '../services/workspaceService';
 import type {
   AutoCompareCandidate,
+  ComparisonRecord,
   ComparisonSummary,
   ComparisonSummaryResponse,
   WorkbookSlot,
@@ -36,11 +34,9 @@ const EMPTY_SLOT_STATE: WorkbookUploadSlotState = {
   errorMessage: null,
 };
 
-const ACTIVE_SESSION_KEY = 'excelcompare.active_session.v2';
-
 export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps) {
-  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
-  const workspacePromiseRef = useRef<Promise<string> | null>(null);
+  const fileARef = useRef<File | null>(null);
+  const fileBRef = useRef<File | null>(null);
 
   const [slotA, setSlotA] = useState<WorkbookUploadSlotState>(EMPTY_SLOT_STATE);
   const [slotB, setSlotB] = useState<WorkbookUploadSlotState>(EMPTY_SLOT_STATE);
@@ -55,98 +51,55 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
   const [selectedIdColumn, setSelectedIdColumn] = useState<string>('');
 
   const [comparison, setComparison] = useState<ComparisonSummaryResponse | null>(null);
+  const [missingRecords, setMissingRecords] = useState<ComparisonRecord[]>([]);
+  const [resultColumns, setResultColumns] = useState<string[]>([]);
   const [matchedColumn, setMatchedColumn] = useState<string>('');
 
-  const maxSizeMb = healthState.health?.upload_policy.max_upload_size_mb ?? 25;
-
-  useEffect(() => {
-    const raw = sessionStorage.getItem(ACTIVE_SESSION_KEY);
-    if (!raw) return;
-    try {
-      const saved = JSON.parse(raw) as {
-        workspaceId?: string;
-        comparisonId?: string;
-        identifierColumn?: string;
-      };
-      if (!saved.workspaceId) return;
-
-      void (async () => {
-        try {
-          const wbRes = await getWorkspaceWorkbooks(saved.workspaceId!);
-          setWorkspaceId(saved.workspaceId!);
-          if (wbRes.workbooks.file_a) {
-            setSlotA({
-              status: 'ready',
-              progress: 100,
-              filename: wbRes.workbooks.file_a.original_filename,
-              sizeBytes: wbRes.workbooks.file_a.size_bytes,
-              summary: wbRes.workbooks.file_a,
-              errorMessage: null,
-            });
-            setSheetA(wbRes.workbooks.file_a.selected_sheet ?? undefined);
-          }
-          if (wbRes.workbooks.file_b) {
-            setSlotB({
-              status: 'ready',
-              progress: 100,
-              filename: wbRes.workbooks.file_b.original_filename,
-              sizeBytes: wbRes.workbooks.file_b.size_bytes,
-              summary: wbRes.workbooks.file_b,
-              errorMessage: null,
-            });
-            setSheetB(wbRes.workbooks.file_b.selected_sheet ?? undefined);
-          }
-          if (saved.comparisonId) {
-            const cmp = await getComparisonSummary(
-              saved.workspaceId!,
-              saved.comparisonId
-            );
-            setComparison(cmp);
-            setMatchedColumn(
-              saved.identifierColumn ||
-                (Array.isArray(cmp.configuration?.identifier_columns)
-                  ? String(cmp.configuration.identifier_columns[0] || '')
-                  : '')
-            );
-          }
-        } catch {
-          sessionStorage.removeItem(ACTIVE_SESSION_KEY);
-        }
-      })();
-    } catch {
-      sessionStorage.removeItem(ACTIVE_SESSION_KEY);
-    }
-  }, []);
-
-  const ensureWorkspace = useCallback(async (): Promise<string> => {
-    if (workspaceId) return workspaceId;
-    if (!workspacePromiseRef.current) {
-      workspacePromiseRef.current = createWorkspace()
-        .then((created) => {
-          setWorkspaceId(created.workspace_id);
-          return created.workspace_id;
-        })
-        .catch((err) => {
-          workspacePromiseRef.current = null;
-          throw err;
-        });
-    }
-    return workspacePromiseRef.current;
-  }, [workspaceId]);
+  const maxSizeMb = healthState.health?.upload_policy.max_upload_size_mb ?? 4;
+  const maxCombinedMb =
+    healthState.health?.upload_policy.max_combined_upload_size_mb ?? maxSizeMb;
 
   const clearComparisonState = () => {
     setComparison(null);
+    setMissingRecords([]);
+    setResultColumns([]);
     setMatchedColumn('');
     setCompareError(null);
     setNeedsIdPrompt(null);
     setCandidates([]);
     setSelectedIdColumn('');
+    try {
+      sessionStorage.removeItem(PRINT_REPORT_FALLBACK_KEY);
+    } catch {
+      // Ignore storage errors
+    }
   };
 
   const handleUpload = async (slot: WorkbookSlot, file: File) => {
     const setSlot = slot === 'file_a' ? setSlotA : setSlotB;
     const setSheet = slot === 'file_a' ? setSheetA : setSheetB;
+    if (slot === 'file_a') {
+      fileARef.current = file;
+    } else {
+      fileBRef.current = file;
+    }
     clearComparisonState();
+
+    const maxBytes = maxSizeMb * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setSlot({
+        status: 'error',
+        progress: 0,
+        filename: file.name,
+        sizeBytes: file.size,
+        summary: null,
+        errorMessage: `File exceeds the ${maxSizeMb} MB per-file upload limit (${(
+          file.size /
+          (1024 * 1024)
+        ).toFixed(2)} MB).`,
+      });
+      return;
+    }
 
     setSlot({
       status: 'uploading',
@@ -158,8 +111,7 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
     });
 
     try {
-      const wsId = await ensureWorkspace();
-      const summary = await uploadWorkbookToWorkspace(wsId, slot, file, (pct) => {
+      const summary = await inspectWorkbookStateless(slot, file, (pct) => {
         setSlot((prev) => ({ ...prev, progress: pct }));
       });
       setSlot({
@@ -171,10 +123,6 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
         errorMessage: null,
       });
       setSheet(summary.selected_sheet ?? summary.sheets[0]?.name);
-      sessionStorage.setItem(
-        ACTIVE_SESSION_KEY,
-        JSON.stringify({ workspaceId: wsId })
-      );
     } catch (err) {
       setSlot({
         status: 'error',
@@ -188,33 +136,46 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
     }
   };
 
-  const handleRemove = async (slot: WorkbookSlot) => {
-    const current = slot === 'file_a' ? slotA : slotB;
+  const handleRemove = (slot: WorkbookSlot) => {
     const setSlot = slot === 'file_a' ? setSlotA : setSlotB;
     const setSheet = slot === 'file_a' ? setSheetA : setSheetB;
-    clearComparisonState();
-
-    if (workspaceId && current.summary?.workbook_id) {
-      try {
-        await deleteWorkbookFromWorkspace(workspaceId, current.summary.workbook_id);
-      } catch {
-        // Ignore if workspace already expired
-      }
+    if (slot === 'file_a') {
+      fileARef.current = null;
+    } else {
+      fileBRef.current = null;
     }
+    clearComparisonState();
     setSlot(EMPTY_SLOT_STATE);
     setSheet(undefined);
   };
 
   const handleCompare = async (explicitColumn?: string) => {
-    if (!workspaceId || slotA.status !== 'ready' || slotB.status !== 'ready') return;
+    const fileA = fileARef.current;
+    const fileB = fileBRef.current;
+    if (!fileA || !fileB || slotA.status !== 'ready' || slotB.status !== 'ready') {
+      return;
+    }
+
+    const combinedBytes = fileA.size + fileB.size;
+    if (combinedBytes > maxCombinedMb * 1024 * 1024) {
+      setCompareError(
+        `Combined size of File A and File B (${(combinedBytes / (1024 * 1024)).toFixed(
+          2
+        )} MB) exceeds the ${maxCombinedMb} MB request limit.`
+      );
+      return;
+    }
+
     setComparing(true);
     setCompareError(null);
 
     try {
-      const res = await autoCompareWorkbooks(workspaceId, {
-        file_a_sheet: sheetA ?? null,
-        file_b_sheet: sheetB ?? null,
-        identifier_column: explicitColumn ?? (selectedIdColumn || null),
+      const res = await autoCompareStateless({
+        fileA,
+        fileB,
+        fileASheet: sheetA ?? null,
+        fileBSheet: sheetB ?? null,
+        identifierColumn: explicitColumn ?? (selectedIdColumn || null),
       });
 
       if (res.status === 'needs_identifier_selection') {
@@ -231,15 +192,9 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
         setNeedsIdPrompt(null);
         setCandidates([]);
         setComparison(res.comparison);
+        setMissingRecords(res.missing_records);
+        setResultColumns(res.columns);
         setMatchedColumn(idCol);
-        sessionStorage.setItem(
-          ACTIVE_SESSION_KEY,
-          JSON.stringify({
-            workspaceId,
-            comparisonId: res.comparison.comparison_id,
-            identifierColumn: idCol,
-          })
-        );
       }
     } catch (err) {
       setCompareError(
@@ -251,9 +206,8 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
   };
 
   const handleReset = () => {
-    sessionStorage.removeItem(ACTIVE_SESSION_KEY);
-    workspacePromiseRef.current = null;
-    setWorkspaceId(null);
+    fileARef.current = null;
+    fileBRef.current = null;
     setSlotA(EMPTY_SLOT_STATE);
     setSlotB(EMPTY_SLOT_STATE);
     setSheetA(undefined);
@@ -312,7 +266,7 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
                 clearComparisonState();
               }}
               onUploadFile={(file) => void handleUpload('file_a', file)}
-              onRemoveFile={() => void handleRemove('file_a')}
+              onRemoveFile={() => handleRemove('file_a')}
             />
 
             <WorkbookDropzone
@@ -327,7 +281,7 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
                 clearComparisonState();
               }}
               onUploadFile={(file) => void handleUpload('file_b', file)}
-              onRemoveFile={() => void handleRemove('file_b')}
+              onRemoveFile={() => handleRemove('file_b')}
             />
           </div>
 
@@ -378,7 +332,7 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
             <p className="text-xs text-[#5E676E] dark:text-[#B4BDC3]">
               {bothReady
                 ? 'Both workbooks ready. Click COMPARE to list File A records missing from File B.'
-                : 'Upload File A (Master) and File B (Secondary) to compare.'}
+                : `Upload File A (Master) and File B (Secondary) · Max ${maxSizeMb} MB/file (${maxCombinedMb} MB combined).`}
             </p>
 
             <Button
@@ -403,9 +357,9 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
       </Card>
 
       {/* Missing Records Output */}
-      {comparison && workspaceId && (
+      {comparison && (
         <MissingRecordsView
-          workspaceId={workspaceId}
+          workspaceId="stateless"
           comparison={comparison}
           identifierColumn={matchedColumn}
           file1Name={
@@ -414,6 +368,8 @@ export function CompareWorkspacePage({ healthState }: CompareWorkspacePageProps)
           file2Name={
             comparison.target_filename || slotB.filename || 'File B (Secondary)'
           }
+          initialMissingRecords={missingRecords}
+          initialColumns={resultColumns}
           onSummaryChange={handleSummaryChange}
         />
       )}

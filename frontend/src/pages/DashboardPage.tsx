@@ -1,12 +1,9 @@
-import { Component, Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Component, Suspense, lazy, useCallback, useRef } from 'react';
 import type { ErrorInfo, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import {
-  ArrowRight,
-  Clock,
   FileSpreadsheet,
   GitCompareArrows,
-  History,
   Sparkles,
 } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
@@ -19,11 +16,6 @@ import {
   CardTitle,
 } from '../components/ui/Card';
 import { TiltSurface } from '../components/ui/TiltSurface';
-import { getComparisonHistory } from '../services/workspaceService';
-import type { ComparisonHistoryItem } from '../types/api';
-import { formatUtcTimestamp } from '../utils/formatters';
-
-const ACTIVE_SESSION_KEY = 'excelcompare.active_session.v2';
 
 const LazyTubeCursorScene = lazy(() => import('../components/TubeCursorScene'));
 
@@ -73,27 +65,7 @@ const HOW_IT_WORKS_STEPS = [
 ];
 
 export function DashboardPage() {
-  const navigate = useNavigate();
-  const [historyItems, setHistoryItems] = useState<ComparisonHistoryItem[]>([]);
-  const [loaded, setLoaded] = useState(false);
   const heroSpotlightRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    getComparisonHistory(5)
-      .then((res) => {
-        if (!cancelled) setHistoryItems(res.items);
-      })
-      .catch(() => {
-        if (!cancelled) setHistoryItems([]);
-      })
-      .finally(() => {
-        if (!cancelled) setLoaded(true);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const handleHeroPointerMove = useCallback((e: ReactPointerEvent<HTMLElement>) => {
     const spot = heroSpotlightRef.current;
@@ -111,26 +83,9 @@ export function DashboardPage() {
     }
   }, []);
 
-  const latest = historyItems[0] ?? null;
-
-  const handleOpenRecentResults = (item: ComparisonHistoryItem) => {
-    if (item.workspace_id) {
-      sessionStorage.setItem(
-        ACTIVE_SESSION_KEY,
-        JSON.stringify({
-          workspaceId: item.workspace_id,
-          comparisonId: item.comparison_id,
-        })
-      );
-      navigate('/compare');
-      return;
-    }
-    navigate('/history');
-  };
-
   return (
     <div className="space-y-6">
-      {/* PHASE 2: FULL-WIDTH HERO SECTION (Brighter elevated surface over KineticGrid + 3D TubeCursor) */}
+      {/* HERO SECTION (Pearl Platinum Luxury surface over KineticGrid + 3D TubeCursor) */}
       <section
         onPointerMove={handleHeroPointerMove}
         onPointerLeave={handleHeroPointerLeave}
@@ -191,11 +146,6 @@ export function DashboardPage() {
                   Start Comparing
                 </Button>
               </Link>
-              <Link to="/history">
-                <Button variant="secondary" size="lg" icon={<History className="h-4 w-4" />}>
-                  View Comparison History
-                </Button>
-              </Link>
             </div>
           </div>
 
@@ -221,10 +171,10 @@ export function DashboardPage() {
         </div>
       </section>
 
-      {/* PHASE 3: BENTO DASHBOARD GRID */}
+      {/* BENTO DASHBOARD GRID (Temporary, Stateless Workflow) */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-6 lg:grid-cols-12">
         {/* 1. QUICK COMPARISON CARD */}
-        <div className="animate-fade-up-delay-1 md:col-span-3 lg:col-span-5">
+        <div className="animate-fade-up-delay-1 md:col-span-3 lg:col-span-6">
           <TiltSurface maxTiltDeg={2.5} liftPx={3} className="h-full">
             <Card interactive className="flex h-full flex-col justify-between">
               <CardHeader>
@@ -275,101 +225,8 @@ export function DashboardPage() {
           </TiltSurface>
         </div>
 
-        {/* 2. RECENT COMPARISON CARD */}
-        <div className="animate-fade-up-delay-1 md:col-span-3 lg:col-span-7">
-          <Card interactive className="flex h-full flex-col justify-between">
-            <CardHeader>
-              <div>
-                <CardTitle>Recent Comparison</CardTitle>
-                <CardDescription>
-                  Latest completed File A vs File B reconciliation run.
-                </CardDescription>
-              </div>
-              {latest && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => handleOpenRecentResults(latest)}
-                >
-                  View Results
-                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                </Button>
-              )}
-            </CardHeader>
-
-            <CardContent className="flex flex-1 flex-col justify-center py-5">
-              {!loaded ? (
-                <p className="text-xs text-[#5E676E] dark:text-[#B4BDC3]">Loading recent comparison...</p>
-              ) : !latest ? (
-                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#D9DDE0] bg-[#FAF9F5]/65 py-8 text-center dark:border-[#D9DDE0]/22 dark:bg-[#1E2326]/65">
-                  <FileSpreadsheet className="h-8 w-8 text-[#5E676E] dark:text-[#B4BDC3]" />
-                  <p className="mt-2.5 text-sm font-semibold text-[#171B1D] dark:text-[#F0EEE8]">
-                    No comparisons recorded yet
-                  </p>
-                  <p className="mt-1 max-w-xs text-xs text-[#5E676E] dark:text-[#B4BDC3]">
-                    Upload File A and File B in Compare Files to inspect missing records.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <div className="rounded-xl border border-[#A8BBAE] bg-[#FAF9F5] p-3.5 dark:border-[#A8BBAE]/50 dark:bg-[#1E2326]/85">
-                      <p className="font-mono text-[10px] font-semibold tracking-wider text-[#60796A] uppercase dark:text-[#B8CBBE]">
-                        File A (Master)
-                      </p>
-                      <p
-                        className="mt-1 truncate text-sm font-semibold text-[#171B1D] dark:text-[#F0EEE8]"
-                        title={latest.file_a_filename}
-                      >
-                        {latest.file_a_filename}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-[#5E676E] dark:text-[#B4BDC3]">
-                        {latest.total_file_a_records.toLocaleString()} records
-                      </p>
-                    </div>
-
-                    <div className="rounded-xl border border-[#D9DDE0] bg-[#FAF9F5]/85 p-3.5 dark:border-[#D9DDE0]/18 dark:bg-[#1E2326]/70">
-                      <p className="font-mono text-[10px] font-semibold tracking-wider text-[#5E676E] uppercase dark:text-[#B4BDC3]">
-                        File B (Secondary)
-                      </p>
-                      <p
-                        className="mt-1 truncate text-sm font-semibold text-[#171B1D] dark:text-[#F0EEE8]"
-                        title={latest.file_b_filename}
-                      >
-                        {latest.file_b_filename}
-                      </p>
-                      <p className="mt-0.5 font-mono text-[11px] text-[#5E676E] dark:text-[#B4BDC3]">
-                        {latest.total_file_b_records.toLocaleString()} records
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#C6AD83]/65 bg-[#FAF8F3] px-4 py-3 dark:border-[#C6AD83]/42 dark:bg-[#1E2326]/90">
-                    <div className="flex items-center gap-2 text-xs text-[#5E676E] dark:text-[#DCE1E4]">
-                      <Clock className="h-3.5 w-3.5 text-[#C6AD83]" />
-                      <span className="font-mono">
-                        {formatUtcTimestamp(latest.compared_at)}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium text-[#5E676E] dark:text-[#B4BDC3]">
-                        Missing from File B:
-                      </span>
-                      <span className="font-mono text-lg font-bold text-[#171B1D] dark:text-[#F0EEE8]">
-                        {latest.missing_records_count.toLocaleString()}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* 3. HOW IT WORKS CARD */}
-        <div className="animate-fade-up-delay-2 md:col-span-3 lg:col-span-5">
+        {/* 2. HOW IT WORKS CARD */}
+        <div className="animate-fade-up-delay-2 md:col-span-3 lg:col-span-6">
           <Card interactive className="h-full">
             <CardHeader>
               <div>
@@ -378,6 +235,7 @@ export function DashboardPage() {
                   Four clean steps from upload to audited report.
                 </CardDescription>
               </div>
+              <Badge tone="neutral">Temporary Session</Badge>
             </CardHeader>
             <CardContent className="space-y-3 py-5">
               {HOW_IT_WORKS_STEPS.map((item) => (
@@ -398,68 +256,6 @@ export function DashboardPage() {
                   </div>
                 </div>
               ))}
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* 4. COMPARISON HISTORY PREVIEW CARD */}
-        <div className="animate-fade-up-delay-2 md:col-span-3 lg:col-span-7">
-          <Card interactive className="flex h-full flex-col justify-between">
-            <CardHeader>
-              <div className="flex items-center gap-2">
-                <History className="h-4 w-4 text-[#60796A] dark:text-[#A8BBAE]" />
-                <div>
-                  <CardTitle>Comparison History</CardTitle>
-                  <CardDescription>
-                    Recent Master-to-Secondary reconciliation runs.
-                  </CardDescription>
-                </div>
-              </div>
-              <Link to="/history">
-                <Button variant="outline" size="sm">
-                  View All History
-                  <ArrowRight className="ml-1.5 h-3.5 w-3.5" />
-                </Button>
-              </Link>
-            </CardHeader>
-
-            <CardContent className="flex-1 py-4">
-              {!loaded ? (
-                <p className="py-6 text-xs text-[#5E676E] dark:text-[#B4BDC3]">Loading history...</p>
-              ) : historyItems.length === 0 ? (
-                <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-[#D9DDE0] bg-[#FAF9F5]/65 py-10 text-center dark:border-[#D9DDE0]/22 dark:bg-[#1E2326]/65">
-                  <History className="h-7 w-7 text-[#5E676E] dark:text-[#B4BDC3]" />
-                  <p className="mt-2 text-xs font-medium text-[#303638] dark:text-[#DCE1E4]">
-                    Your recent comparisons will appear here automatically.
-                  </p>
-                </div>
-              ) : (
-                <div className="divide-y divide-[#D9DDE0]/75 dark:divide-[#D9DDE0]/14">
-                  {historyItems.slice(0, 4).map((item) => (
-                    <div
-                      key={item.comparison_id}
-                      className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-1 last:pb-1"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-xs font-semibold text-[#171B1D] dark:text-[#F0EEE8]">
-                          {item.file_a_filename}{' '}
-                          <span className="font-normal text-[#89939A]">&rarr;</span>{' '}
-                          <span className="font-normal text-[#303638] dark:text-[#DCE1E4]">
-                            {item.file_b_filename}
-                          </span>
-                        </p>
-                        <p className="mt-0.5 font-mono text-[11px] text-[#5E676E] dark:text-[#B4BDC3]">
-                          {formatUtcTimestamp(item.compared_at)}
-                        </p>
-                      </div>
-
-                      <Badge tone="sage" className="shrink-0 font-mono">
-                        {item.missing_records_count.toLocaleString()} missing
-                      </Badge>
-                    </div>
-                  ))}
-                </div>
-              )}
             </CardContent>
           </Card>
         </div>

@@ -11,7 +11,6 @@ from typing import Dict, List, Optional
 import uuid
 
 from pydantic import BaseModel, Field
-from sqlalchemy.orm import Session, sessionmaker
 
 from app.comparison.auto_matcher import resolve_auto_match_plan
 from app.comparison.comparison_orchestrator import ComparisonOrchestrator
@@ -19,7 +18,6 @@ from app.core.config import Settings
 from app.core.exceptions import (
     FileSecurityError,
     NotFoundAppError,
-    ServiceUnavailableError,
     ValidationAppError,
     WorkspaceExpiredError,
 )
@@ -33,15 +31,12 @@ from app.exporters.excel_exporter import (
     filter_comparison_records,
 )
 from app.exporters.pdf_exporter import PdfComparisonExporter
-from app.models.comparison_job import ComparisonJob
-from app.models.workspace_state import ComparisonArtifact, WorkspaceSession
 from app.schemas.common import ErrorDetail
 from app.schemas.comparison import (
     AutoCompareRequest,
     AutoCompareResponse,
     ColumnMutationResponse,
-    ComparisonHistoryItem,
-    ComparisonHistoryResponse,
+    ComparisonDiagnostics,
     ComparisonRecord,
     ComparisonResult,
     ComparisonSummary,
@@ -53,6 +48,8 @@ from app.schemas.comparison import (
     PrintReportDataResponse,
     RecordClassification,
     ResultMutationResponse,
+    StatelessCompareResponse,
+    StatelessExportRequest,
 )
 from app.schemas.workspace import (
     ConfigurationValidationResponse,
@@ -68,11 +65,6 @@ from app.schemas.workspace import (
 )
 from app.services.file_service import FileProcessingBoundaryService
 from app.services.workbook_service import WorkbookService
-from app.storage.blob_storage import (
-    BlobStorageBackend,
-    create_blob_storage_backend,
-    validate_vercel_private_blob_url,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -88,8 +80,6 @@ def _ensure_utc(dt: datetime) -> datetime:
 class _StoredWorkbookRecord(BaseModel):
     summary: StagedWorkbookSummary
     staged_filename: str
-    storage_ref: Optional[str] = None
-    storage_mode: Optional[str] = None
 
 
 class _WorkspaceMetadata(BaseModel):
@@ -114,52 +104,29 @@ class WorkspaceService:
         file_service: FileProcessingBoundaryService,
         workbook_service: WorkbookService,
         comparison_orchestrator: Optional[ComparisonOrchestrator] = None,
-        session_factory: Optional[sessionmaker[Session]] = None,
         excel_exporter: Optional[ExcelComparisonExporter] = None,
         pdf_exporter: Optional[PdfComparisonExporter] = None,
-        blob_storage: Optional[BlobStorageBackend] = None,
     ) -> None:
         self._settings = settings
         self._file_service = file_service
         self._workbook_service = workbook_service
         self._orchestrator = comparison_orchestrator or ComparisonOrchestrator()
-        self._session_factory = session_factory
         self._excel_exporter = excel_exporter or ExcelComparisonExporter()
         self._pdf_exporter = pdf_exporter or PdfComparisonExporter()
-        self._blob_storage = blob_storage or create_blob_storage_backend(
-            base_temp_dir=settings.resolved_temp_dir,
-            blob_read_write_token=settings.blob_read_write_token,
-            blob_store_id=settings.blob_store_id,
-            vercel_oidc_token=settings.vercel_oidc_token,
-            vercel_oidc_token_file=settings.vercel_oidc_token_file,
-            is_production=settings.is_production,
-            is_vercel=settings.is_vercel,
-            allow_unconfigured_in_production=True,
-        )
 
     def create_workspace(self) -> WorkspaceCreateResponse:
-        """Provision a fresh isolated workspace backed by DB persistence + private storage."""
-        if self._blob_storage.mode == "unconfigured":
-            raise ServiceUnavailableError(
-                message=(
-                    self._settings.blob_configuration_error()
-                    or "Private Vercel Blob storage is not configured."
-                ),
-                code="BLOB_STORAGE_UNCONFIGURED",
-            )
+        """Provision a fresh isolated temporary workspace (no permanent storage)."""
         base_dir = self._settings.resolved_temp_dir
         base_dir.mkdir(parents=True, exist_ok=True)
         cleanup_expired_temp_files(base_dir, self._settings.temp_file_ttl_seconds)
-        self._cleanup_expired_db_workspaces()
 
         workspace_id = f"ws_{uuid.uuid4().hex[:16]}"
         ws_dir = base_dir / workspace_id
-        if self._blob_storage.mode == "local_temp":
-            ws_dir.mkdir(parents=True, exist_ok=False)
-            try:
-                os.chmod(ws_dir, 0o700)
-            except OSError:
-                pass
+        ws_dir.mkdir(parents=True, exist_ok=False)
+        try:
+            os.chmod(ws_dir, 0o700)
+        except OSError:
+            pass
 
         now = datetime.now(timezone.utc)
         expires_at = now + timedelta(seconds=self._settings.temp_file_ttl_seconds)
@@ -171,10 +138,9 @@ class WorkspaceService:
         )
         self._save_meta(ws_dir, meta)
         logger.info(
-            "Created opaque workspace %s (ttl=%ds, storage=%s)",
+            "Created temporary workspace %s (ttl=%ds)",
             workspace_id,
             self._settings.temp_file_ttl_seconds,
-            self._blob_storage.mode,
         )
 
         return WorkspaceCreateResponse(
@@ -216,21 +182,18 @@ class WorkspaceService:
             logger.warning("Workbook inspection failed diagnostics=%s", diag)
             raise
 
-        content_type = (
-            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-            if payload.extension == ".xlsx"
-            else "application/vnd.ms-excel"
-        )
-        stored_blob = self._blob_storage.put_bytes(
-            pathname=object_pathname,
-            content=payload.content,
-            content_type=content_type,
-        )
+        staged_path = self._resolve_staged_workbook_path(ws_dir, staged_filename)
+        staged_path.parent.mkdir(parents=True, exist_ok=True)
+        staged_path.write_bytes(payload.content)
+        try:
+            os.chmod(staged_path, 0o600)
+        except OSError:
+            pass
 
         # Remove previous staged workbook if replacing an existing slot
         previous = meta.workbooks.get(slot.value)
         if previous is not None:
-            self._delete_workbook_blob(workspace_id, previous)
+            self._delete_temp_workbook(ws_dir, previous)
 
         workbook_warnings: List[str] = list(payload.warnings)
         if not sheets:
@@ -257,45 +220,12 @@ class WorkspaceService:
         meta.workbooks[slot.value] = _StoredWorkbookRecord(
             summary=summary,
             staged_filename=staged_filename,
-            storage_ref=stored_blob.storage_ref,
-            storage_mode=stored_blob.mode,
         )
         # Invalidate prior configuration when a workbook changes
         meta.configuration = None
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
 
-        return summary
-
-    def upload_workbook_from_blob(
-        self,
-        workspace_id: str,
-        slot: WorkbookSlot,
-        blob_url: str,
-        filename: str,
-        expected_size: Optional[int] = None,
-    ) -> StagedWorkbookSummary:
-        """Fetch a client-uploaded private Vercel Blob, validate it, and stage cleanly."""
-        self._load_workspace(workspace_id)
-        validated_url = validate_vercel_private_blob_url(blob_url)
-        if expected_size is not None and expected_size > self._settings.max_upload_size_bytes:
-            self._blob_storage.delete(validated_url)
-            raise FileSecurityError(
-                f"Uploaded workbook exceeds maximum allowed size of {self._settings.max_upload_size_mb} MB.",
-                code="FILE_TOO_LARGE",
-            )
-
-        content = self._blob_storage.get_bytes(validated_url)
-        try:
-            summary = self.upload_workbook(
-                workspace_id=workspace_id,
-                slot=slot,
-                filename=filename,
-                content=content,
-            )
-        finally:
-            # Clean up temporary direct-upload staging blob so only the canonical workspace copy remains.
-            self._blob_storage.delete(validated_url)
         return summary
 
     def get_workspace_workbooks(self, workspace_id: str) -> WorkspaceWorkbooksResponse:
@@ -560,10 +490,10 @@ class WorkspaceService:
     def delete_workbook(
         self, workspace_id: str, workbook_id: str
     ) -> WorkbookDeleteResponse:
-        """Remove a staged workbook from the workspace and delete its private blob."""
+        """Remove a staged workbook from the temporary workspace."""
         ws_dir, meta, record = self._find_workbook(workspace_id, workbook_id)
         slot = record.summary.slot
-        self._delete_workbook_blob(workspace_id, record)
+        self._delete_temp_workbook(ws_dir, record)
 
         meta.workbooks[slot.value] = None
         meta.configuration = None
@@ -634,7 +564,6 @@ class WorkspaceService:
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
-        self._persist_job_metadata(rec_a.summary, rec_b.summary, meta.configuration, result)
 
         return self._to_summary_response(result)
 
@@ -752,7 +681,6 @@ class WorkspaceService:
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
-        self._persist_job_metadata(rec_a.summary, rec_b.summary, config, result)
 
         return AutoCompareResponse(
             status="completed",
@@ -806,7 +734,6 @@ class WorkspaceService:
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
-        self._sync_job_missing_count(comparison_id, result.summary.missing_records)
 
         return ResultMutationResponse(
             status="deleted",
@@ -863,7 +790,6 @@ class WorkspaceService:
         )
         self._touch_expiration(ws_dir, meta)
         self._save_meta(ws_dir, meta)
-        self._sync_job_missing_count(comparison_id, result.summary.missing_records)
 
         return ResultMutationResponse(
             status="restored",
@@ -1293,12 +1219,6 @@ class WorkspaceService:
             result, ExportFilter.MISSING, records_override=missing_records
         )
         filename = f"excelcompare_missing_{comparison_id}.xlsx"
-        self._archive_private_export(
-            workspace_id=workspace_id,
-            filename=filename,
-            payload=payload,
-            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
         return payload, filename
 
     def export_comparison_pdf(
@@ -1319,12 +1239,6 @@ class WorkspaceService:
             result, ExportFilter.MISSING, records_override=missing_records
         )
         filename = f"excelcompare_missing_{comparison_id}.pdf"
-        self._archive_private_export(
-            workspace_id=workspace_id,
-            filename=filename,
-            payload=payload,
-            content_type="application/pdf",
-        )
         return payload, filename
 
     def get_print_report_data(
@@ -1385,101 +1299,6 @@ class WorkspaceService:
                 return True
         return False
 
-    def _persist_job_metadata(
-        self,
-        summary_a: StagedWorkbookSummary,
-        summary_b: StagedWorkbookSummary,
-        config: WorkspaceConfigurationRequest,
-        result: ComparisonResult,
-    ) -> None:
-        if self._session_factory is None:
-            return
-        try:
-            stored_cfg = {**result.configuration, "workspace_id": result.workspace_id}
-            with self._session_factory() as session:
-                job = ComparisonJob(
-                    id=result.comparison_id,
-                    title=f"{summary_a.original_filename} vs {summary_b.original_filename}",
-                    status="completed",
-                    baseline_filename=summary_a.original_filename,
-                    baseline_sha256=summary_a.sha256_digest,
-                    target_filename=summary_b.original_filename,
-                    target_sha256=summary_b.sha256_digest,
-                    identifier_mode=config.identifier_mode.value,
-                    config_json=json.dumps(stored_cfg),
-                    total_baseline_records=result.summary.total_file_a_records,
-                    total_target_records=result.summary.total_file_b_records,
-                    matched_count=result.summary.matched_records,
-                    missing_count=result.summary.missing_records,
-                    new_count=result.summary.new_records,
-                    changed_count=result.summary.changed_records,
-                    duplicate_id_count=result.summary.duplicate_groups,
-                    invalid_id_count=(
-                        result.summary.invalid_file_a_records
-                        + result.summary.invalid_file_b_records
-                    ),
-                    completed_at=result.created_at,
-                )
-                session.add(job)
-                session.commit()
-        except Exception as exc:
-            logger.warning("Failed to record ComparisonJob metadata in SQLite: %s", exc)
-
-    def _sync_job_missing_count(self, comparison_id: str, missing_count: int) -> None:
-        if self._session_factory is None:
-            return
-        try:
-            with self._session_factory() as session:
-                job = session.get(ComparisonJob, comparison_id)
-                if job is not None:
-                    job.missing_count = missing_count
-                    session.commit()
-        except Exception as exc:
-            logger.warning("Failed to update ComparisonJob missing_count: %s", exc)
-
-    def get_comparison_history(self, limit: int = 50) -> ComparisonHistoryResponse:
-        """Return chronological list of saved File A vs File B comparisons from the database."""
-        if self._session_factory is None:
-            raise ServiceUnavailableError(
-                message=(
-                    self._settings.database_configuration_error
-                    or "Comparison history database is unavailable."
-                ),
-                code="DATABASE_UNAVAILABLE",
-            )
-        with self._session_factory() as session:
-            jobs = (
-                session.query(ComparisonJob)
-                .order_by(ComparisonJob.created_at.desc())
-                .limit(limit)
-                .all()
-            )
-            items: List[ComparisonHistoryItem] = []
-            for job in jobs:
-                ws_id: Optional[str] = None
-                try:
-                    cfg_obj = json.loads(job.config_json or "{}")
-                    if isinstance(cfg_obj, dict):
-                        raw_ws = cfg_obj.get("workspace_id")
-                        if isinstance(raw_ws, str):
-                            ws_id = raw_ws
-                except Exception:
-                    pass
-                items.append(
-                    ComparisonHistoryItem(
-                        comparison_id=job.id,
-                        workspace_id=ws_id,
-                        compared_at=job.completed_at or job.created_at,
-                        file_a_filename=job.baseline_filename,
-                        file_b_filename=job.target_filename,
-                        total_file_a_records=job.total_baseline_records,
-                        total_file_b_records=job.total_target_records,
-                        found_in_both_count=job.matched_count + job.changed_count,
-                        missing_records_count=job.missing_count,
-                    )
-                )
-            return ComparisonHistoryResponse(items=items)
-
     def _validate_opaque_id(self, value: str, label: str) -> None:
         if not _OPAQUE_ID_RE.match(value):
             raise ValidationAppError(
@@ -1491,36 +1310,16 @@ class WorkspaceService:
         self._validate_opaque_id(workspace_id, "workspace ID")
         ws_dir = self._settings.resolved_temp_dir / workspace_id
         meta_path = ws_dir / "workspace_meta.json"
-        now = datetime.now(timezone.utc)
-
-        meta_from_db: Optional[_WorkspaceMetadata] = None
-        if self._session_factory is not None:
-            with self._session_factory() as session:
-                row = session.get(WorkspaceSession, workspace_id)
-                if row is not None:
-                    meta_from_db = _WorkspaceMetadata.model_validate_json(row.meta_json)
-
-        meta_from_disk: Optional[_WorkspaceMetadata] = None
-        if meta_path.exists():
-            meta_from_disk = _WorkspaceMetadata.model_validate_json(
-                meta_path.read_text(encoding="utf-8")
-            )
-
-        meta = meta_from_db or meta_from_disk
-        if meta is None:
+        if not meta_path.exists():
             raise WorkspaceExpiredError(
                 "Comparison workspace was not found or has expired."
             )
 
-        # Honor explicit expiration on either database record or local workspace metadata file.
-        effective_expiry = _ensure_utc(meta.expires_at)
-        if meta_from_disk is not None:
-            disk_expiry = _ensure_utc(meta_from_disk.expires_at)
-            if disk_expiry < effective_expiry:
-                effective_expiry = disk_expiry
-
-        if now > effective_expiry:
-            self._purge_workspace_resources(workspace_id, meta, ws_dir)
+        meta = _WorkspaceMetadata.model_validate_json(
+            meta_path.read_text(encoding="utf-8")
+        )
+        if datetime.now(timezone.utc) > _ensure_utc(meta.expires_at):
+            self._purge_workspace_resources(ws_dir)
             raise WorkspaceExpiredError()
 
         return ws_dir, meta
@@ -1577,27 +1376,9 @@ class WorkspaceService:
 
     def _save_meta(self, ws_dir: Path, meta: _WorkspaceMetadata) -> None:
         payload_json = json.dumps(meta.model_dump(mode="json"), indent=2)
-        if self._session_factory is not None:
-            with self._session_factory() as session:
-                row = session.get(WorkspaceSession, meta.workspace_id)
-                if row is None:
-                    session.add(
-                        WorkspaceSession(
-                            workspace_id=meta.workspace_id,
-                            created_at=_ensure_utc(meta.created_at),
-                            expires_at=_ensure_utc(meta.expires_at),
-                            meta_json=payload_json,
-                        )
-                    )
-                else:
-                    row.expires_at = _ensure_utc(meta.expires_at)
-                    row.meta_json = payload_json
-                session.commit()
-
-        if self._blob_storage.mode == "local_temp":
-            ws_dir.mkdir(parents=True, exist_ok=True)
-            meta_path = ws_dir / "workspace_meta.json"
-            meta_path.write_text(payload_json, encoding="utf-8")
+        ws_dir.mkdir(parents=True, exist_ok=True)
+        meta_path = ws_dir / "workspace_meta.json"
+        meta_path.write_text(payload_json, encoding="utf-8")
 
     def _save_comparison_state(
         self,
@@ -1609,30 +1390,6 @@ class WorkspaceService:
         result_json = json.dumps(result.model_dump(mode="json"))
         deleted_rows_json = json.dumps(deleted_rows)
         deleted_cols_json = json.dumps(deleted_columns)
-        now = datetime.now(timezone.utc)
-
-        if self._session_factory is not None:
-            with self._session_factory() as session:
-                artifact = session.get(ComparisonArtifact, result.comparison_id)
-                if artifact is None:
-                    session.add(
-                        ComparisonArtifact(
-                            comparison_id=result.comparison_id,
-                            workspace_id=workspace_id,
-                            result_json=result_json,
-                            deleted_rows_json=deleted_rows_json,
-                            deleted_columns_json=deleted_cols_json,
-                            created_at=_ensure_utc(result.created_at),
-                            updated_at=now,
-                        )
-                    )
-                else:
-                    artifact.result_json = result_json
-                    artifact.deleted_rows_json = deleted_rows_json
-                    artifact.deleted_columns_json = deleted_cols_json
-                    artifact.updated_at = now
-                session.commit()
-            return
 
         ws_dir = self._settings.resolved_temp_dir / workspace_id
         ws_dir.mkdir(parents=True, exist_ok=True)
@@ -1649,16 +1406,6 @@ class WorkspaceService:
     ) -> tuple[ComparisonResult, List[dict], List[dict]]:
         self._validate_opaque_id(comparison_id, "comparison ID")
         ws_dir, _meta = self._load_workspace(workspace_id)
-
-        if self._session_factory is not None:
-            with self._session_factory() as session:
-                artifact = session.get(ComparisonArtifact, comparison_id)
-                if artifact is not None and artifact.workspace_id == workspace_id:
-                    return (
-                        ComparisonResult.model_validate_json(artifact.result_json),
-                        json.loads(artifact.deleted_rows_json or "[]"),
-                        json.loads(artifact.deleted_columns_json or "[]"),
-                    )
 
         result_path = ws_dir / f"{comparison_id}.json"
         if not result_path.exists():
@@ -1682,91 +1429,299 @@ class WorkspaceService:
             ),
         )
 
+    def _resolve_staged_workbook_path(self, ws_dir: Path, staged_filename: str) -> Path:
+        root = ws_dir.resolve()
+        candidate = (root / Path(staged_filename).name).resolve()
+        if not str(candidate).startswith(str(root)):
+            raise FileSecurityError(
+                "Invalid temporary workbook reference.",
+                code="INVALID_STORAGE_PATH",
+            )
+        return candidate
+
     def _with_materialized_workbook(
         self,
         workspace_id: str,
         record: _StoredWorkbookRecord,
         processor,
     ):
-        storage_ref = record.storage_ref or f"{workspace_id}/{record.staged_filename}"
-        content = self._blob_storage.get_bytes(storage_ref)
-        with secure_temp_workspace(self._settings.resolved_temp_dir) as tmp_dir:
-            staged_path = tmp_dir / record.staged_filename
-            staged_path.write_bytes(content)
-            return processor(staged_path)
-
-    def _delete_workbook_blob(
-        self, workspace_id: str, record: _StoredWorkbookRecord
-    ) -> None:
-        storage_ref = record.storage_ref or f"{workspace_id}/{record.staged_filename}"
-        self._blob_storage.delete(storage_ref)
-
-    def _archive_private_export(
-        self,
-        workspace_id: str,
-        filename: str,
-        payload: bytes,
-        content_type: str,
-    ) -> None:
-        if self._blob_storage.mode != "vercel_blob":
-            return
-        try:
-            self._blob_storage.put_bytes(
-                pathname=f"exports/{workspace_id}/{filename}",
-                content=payload,
-                content_type=content_type,
+        ws_dir = self._settings.resolved_temp_dir / workspace_id
+        staged_path = self._resolve_staged_workbook_path(ws_dir, record.staged_filename)
+        if not staged_path.exists():
+            raise NotFoundAppError(
+                message="Staged workbook could not be located in temporary workspace.",
+                code="WORKBOOK_NOT_FOUND",
             )
-        except Exception as exc:
-            logger.warning("Private export archival warning: %s", exc)
+        content = staged_path.read_bytes()
+        with secure_temp_workspace(self._settings.resolved_temp_dir) as tmp_dir:
+            isolated_copy = tmp_dir / record.staged_filename
+            isolated_copy.write_bytes(content)
+            return processor(isolated_copy)
 
-    def _cleanup_expired_db_workspaces(self) -> None:
-        if self._session_factory is None:
-            return
-        now = datetime.now(timezone.utc)
-        try:
-            with self._session_factory() as session:
-                expired = (
-                    session.query(WorkspaceSession)
-                    .filter(WorkspaceSession.expires_at < now)
-                    .limit(20)
-                    .all()
-                )
-                for row in expired:
-                    try:
-                        meta = _WorkspaceMetadata.model_validate_json(row.meta_json)
-                    except Exception:
-                        meta = None
-                    ws_dir = self._settings.resolved_temp_dir / row.workspace_id
-                    if meta is not None:
-                        for record in meta.workbooks.values():
-                            if record is not None:
-                                self._delete_workbook_blob(row.workspace_id, record)
-                    session.query(ComparisonArtifact).filter(
-                        ComparisonArtifact.workspace_id == row.workspace_id
-                    ).delete()
-                    session.delete(row)
-                    shutil.rmtree(ws_dir, ignore_errors=True)
-                if expired:
-                    session.commit()
-        except Exception as exc:
-            logger.debug("Ignoring expired DB workspace cleanup warning: %s", exc)
-
-    def _purge_workspace_resources(
-        self, workspace_id: str, meta: _WorkspaceMetadata, ws_dir: Path
+    def _delete_temp_workbook(
+        self, ws_dir: Path, record: _StoredWorkbookRecord
     ) -> None:
-        for record in meta.workbooks.values():
-            if record is not None:
-                self._delete_workbook_blob(workspace_id, record)
-        if self._session_factory is not None:
-            try:
-                with self._session_factory() as session:
-                    session.query(ComparisonArtifact).filter(
-                        ComparisonArtifact.workspace_id == workspace_id
-                    ).delete()
-                    row = session.get(WorkspaceSession, workspace_id)
-                    if row is not None:
-                        session.delete(row)
-                    session.commit()
-            except Exception as exc:
-                logger.warning("Failed to purge expired workspace %s from DB: %s", workspace_id, exc)
+        try:
+            staged_path = self._resolve_staged_workbook_path(ws_dir, record.staged_filename)
+            staged_path.unlink(missing_ok=True)
+        except Exception as exc:
+            logger.debug("Ignoring temp workbook cleanup warning: %s", exc)
+
+    def _purge_workspace_resources(self, ws_dir: Path) -> None:
         shutil.rmtree(ws_dir, ignore_errors=True)
+
+    # ------------------------------------------------------------------
+    # Genuinely stateless endpoints (zero server-side state across requests)
+    # ------------------------------------------------------------------
+
+    def _build_staged_summary(
+        self,
+        slot: WorkbookSlot,
+        workbook_id: str,
+        payload,
+        sheets: List[WorksheetSummary],
+    ) -> StagedWorkbookSummary:
+        workbook_warnings: List[str] = list(payload.warnings)
+        if not sheets:
+            workbook_warnings.append("Workbook contains no readable worksheets.")
+        elif all(sheet.is_empty for sheet in sheets):
+            workbook_warnings.append("All worksheets in this workbook appear empty.")
+
+        return StagedWorkbookSummary(
+            workbook_id=workbook_id,
+            slot=slot,
+            original_filename=payload.safe_filename,
+            extension=payload.extension,
+            declared_extension=payload.declared_extension,
+            detected_format=payload.extension,
+            size_bytes=payload.size_bytes,
+            sha256_digest=payload.sha256_digest,
+            uploaded_at=datetime.now(timezone.utc),
+            sheet_count=len(sheets),
+            selected_sheet=sheets[0].name if sheets else None,
+            sheets=sheets,
+            warnings=workbook_warnings,
+        )
+
+    def inspect_workbook_stateless(
+        self,
+        slot: WorkbookSlot,
+        filename: str,
+        content: bytes,
+    ) -> StagedWorkbookSummary:
+        """Validate and inspect a single workbook without retaining any files on disk."""
+        payload = self._file_service.validate_upload(filename, content)
+        workbook_id = f"wb_{uuid.uuid4().hex[:16]}"
+        staged_filename = f"{workbook_id}{payload.file_extension}"
+        try:
+            with secure_temp_workspace(self._settings.resolved_temp_dir) as tmp_dir:
+                inspect_path = tmp_dir / staged_filename
+                inspect_path.write_bytes(payload.content)
+                sheets = self._workbook_service.inspect_workbook(
+                    inspect_path, payload.extension
+                )
+        except Exception as exc:
+            diag = build_upload_failure_diagnostics(
+                filename=payload.safe_filename,
+                content=content,
+                stage="workbook_inspection",
+                exc=exc,
+            )
+            logger.warning("Stateless workbook inspection failed diagnostics=%s", diag)
+            raise
+        return self._build_staged_summary(slot, workbook_id, payload, sheets)
+
+    def auto_compare_stateless(
+        self,
+        file_a_name: str,
+        file_a_content: bytes,
+        file_b_name: str,
+        file_b_content: bytes,
+        payload: AutoCompareRequest,
+    ) -> StatelessCompareResponse:
+        """Compare File A vs File B in a single request and return complete missing-record state."""
+        combined_size = len(file_a_content) + len(file_b_content)
+        max_combined = self._settings.max_combined_upload_size_bytes
+        if combined_size > max_combined:
+            raise FileSecurityError(
+                message=(
+                    f"Combined size of File A and File B ({combined_size / (1024 * 1024):.2f} MB) "
+                    f"exceeds the {self._settings.effective_max_combined_upload_size_mb} MB "
+                    "stateless request limit."
+                ),
+                code="COMBINED_PAYLOAD_TOO_LARGE",
+                status_code=413,
+            )
+
+        val_a = self._file_service.validate_upload(file_a_name, file_a_content)
+        val_b = self._file_service.validate_upload(file_b_name, file_b_content)
+
+        with secure_temp_workspace(self._settings.resolved_temp_dir) as tmp_dir:
+            path_a = tmp_dir / f"file_a{val_a.file_extension}"
+            path_b = tmp_dir / f"file_b{val_b.file_extension}"
+            path_a.write_bytes(val_a.content)
+            path_b.write_bytes(val_b.content)
+
+            sheets_a = self._workbook_service.inspect_workbook(path_a, val_a.extension)
+            sheets_b = self._workbook_service.inspect_workbook(path_b, val_b.extension)
+
+            sum_a = self._build_staged_summary(
+                WorkbookSlot.FILE_A, f"wb_{uuid.uuid4().hex[:16]}", val_a, sheets_a
+            )
+            sum_b = self._build_staged_summary(
+                WorkbookSlot.FILE_B, f"wb_{uuid.uuid4().hex[:16]}", val_b, sheets_b
+            )
+
+            sheet_a_summary = self._resolve_preferred_sheet(sum_a, payload.file_a_sheet)
+            sheet_b_summary = self._resolve_preferred_sheet(sum_b, payload.file_b_sheet)
+
+            _, rows_a = self._workbook_service.read_sheet_rows(
+                path_a, val_a.extension, sheet_a_summary.name
+            )
+            _, rows_b = self._workbook_service.read_sheet_rows(
+                path_b, val_b.extension, sheet_b_summary.name
+            )
+
+        plan = resolve_auto_match_plan(
+            workbook_service=self._workbook_service,
+            workspace_id="stateless",
+            sheet_a=sheet_a_summary,
+            sheet_b=sheet_b_summary,
+            rows_a=rows_a,
+            rows_b=rows_b,
+            requested_identifier_column=payload.identifier_column,
+        )
+
+        if not plan.confident or not plan.configuration_identifier:
+            return StatelessCompareResponse(
+                status="needs_identifier_selection",
+                comparison=None,
+                identifier_column=None,
+                columns=[],
+                missing_records=[],
+                message=plan.reason,
+                candidates=plan.candidates,
+            )
+
+        config = WorkspaceConfigurationRequest(
+            file_a_sheet=sheet_a_summary.name,
+            file_b_sheet=sheet_b_summary.name,
+            identifier_mode=IdentifierMode.SINGLE,
+            identifier_columns=[plan.configuration_identifier],
+            column_mappings=plan.column_mappings,
+            compared_fields=[
+                m.source_column for m in plan.column_mappings if m.compare_values
+            ],
+            require_field_comparison=False,
+            case_sensitive_ids=False,
+            trim_whitespace=True,
+        )
+        rules = FieldComparisonRules(
+            trim_field_whitespace=True,
+            case_sensitive_values=True,
+            normalize_numeric_values=False,
+            normalize_dates=True,
+            treat_blank_and_null_equal=True,
+        )
+        result = self._orchestrator.run(
+            workspace_id="stateless",
+            configuration=config,
+            rows_a=rows_a,
+            rows_b=rows_b,
+            field_rules=rules,
+            baseline_filename=sum_a.original_filename,
+            target_filename=sum_b.original_filename,
+        )
+
+        raw_headers = [c.key for c in sheet_a_summary.headers]
+        ordered_cols = [
+            plan.configuration_identifier,
+            *[h for h in raw_headers if h != plan.configuration_identifier],
+        ]
+        result.configuration["column_order"] = ordered_cols
+        result.configuration["deleted_columns"] = []
+
+        missing_records: List[ComparisonRecord] = []
+        for idx, rec in enumerate(
+            (r for r in result.results if r.classification == RecordClassification.MISSING),
+            start=1,
+        ):
+            missing_records.append(rec.model_copy(update={"sl_no": idx}))
+
+        return StatelessCompareResponse(
+            status="completed",
+            comparison=self._to_summary_response(result),
+            identifier_column=plan.configuration_identifier,
+            columns=ordered_cols,
+            missing_records=missing_records,
+            message=plan.reason,
+            candidates=plan.candidates,
+        )
+
+    def _build_stateless_export_result(
+        self, req: StatelessExportRequest
+    ) -> tuple[ComparisonResult, List[ComparisonRecord], str]:
+        safe_id = re.sub(r"[^A-Za-z0-9_-]", "", req.comparison_id) or "report"
+        deleted_set = {str(c) for c in req.deleted_columns}
+        visible_cols = [str(c) for c in req.columns if str(c) not in deleted_set]
+
+        cfg = dict(req.configuration)
+        if req.identifier_column:
+            cfg.setdefault("identifier_columns", [req.identifier_column])
+        cfg["column_order"] = visible_cols
+        cfg["deleted_columns"] = list(req.deleted_columns)
+
+        normalized_records: List[ComparisonRecord] = []
+        for idx, rec in enumerate(req.records, start=1):
+            orig = rec.file_a_original
+            if orig is not None:
+                orig = {
+                    col: orig.get(col, "")
+                    for col in visible_cols
+                    if col in orig
+                }
+            normalized_records.append(
+                rec.model_copy(update={"sl_no": idx, "file_a_original": orig})
+            )
+
+        diagnostics = req.diagnostics or ComparisonDiagnostics(
+            execution_time_ms=0.0,
+            records_per_second=0.0,
+            normalization_rules_applied=[],
+            pairing_strategy="deterministic_one_way_master_missing",
+            duplicate_pairing_fallback_groups=0,
+            warnings=[],
+        )
+        result = ComparisonResult(
+            comparison_id=safe_id,
+            workspace_id=req.workspace_id,
+            status="completed",
+            baseline_filename=req.baseline_filename,
+            target_filename=req.target_filename,
+            disabled_comparison_fields=[],
+            summary=req.summary,
+            configuration=cfg,
+            field_rules=req.field_rules,
+            diagnostics=diagnostics,
+            duplicate_groups=[],
+            created_at=req.created_at,
+            algorithm_version=req.algorithm_version,
+            results=normalized_records,
+        )
+        return result, normalized_records, safe_id
+
+    def export_stateless_xlsx(self, req: StatelessExportRequest) -> tuple[bytes, str]:
+        """Generate Missing Records Excel workbook directly from active browser-memory state."""
+        result, records, safe_id = self._build_stateless_export_result(req)
+        payload = self._excel_exporter.export_bytes(
+            result, ExportFilter.MISSING, records_override=records
+        )
+        return payload, f"excelcompare_missing_{safe_id}.xlsx"
+
+    def export_stateless_pdf(self, req: StatelessExportRequest) -> tuple[bytes, str]:
+        """Generate Missing Records A4 PDF report directly from active browser-memory state."""
+        result, records, safe_id = self._build_stateless_export_result(req)
+        payload = self._pdf_exporter.export_bytes(
+            result, ExportFilter.MISSING, records_override=records
+        )
+        return payload, f"excelcompare_missing_{safe_id}.pdf"

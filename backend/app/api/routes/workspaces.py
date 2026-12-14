@@ -21,7 +21,6 @@ from app.schemas.comparison import (
 from app.schemas.workspace import (
     ConfigurationValidationResponse,
     MappingSuggestionsResponse,
-    RegisterBlobWorkbookRequest,
     SheetsListResponse,
     StagedWorkbookSummary,
     WorkbookDeleteResponse,
@@ -37,9 +36,6 @@ router = APIRouter(prefix="/workspaces", tags=["Workspaces & Workbooks"])
 
 
 def _get_workspace_service(request: Request) -> WorkspaceService:
-    require_db = getattr(request.app.state, "require_database_ready", None)
-    if callable(require_db):
-        require_db()
     return request.app.state.workspace_service
 
 
@@ -76,28 +72,6 @@ async def upload_workbook(
         slot=slot,
         filename=filename,
         content=content,
-    )
-
-
-@router.post(
-    "/{workspace_id}/workbooks/from-blob",
-    response_model=StagedWorkbookSummary,
-    status_code=status.HTTP_201_CREATED,
-    summary="Validate and register a workbook uploaded to private Vercel Blob storage",
-)
-async def register_workbook_from_blob(
-    request: Request,
-    workspace_id: str,
-    payload: RegisterBlobWorkbookRequest,
-) -> StagedWorkbookSummary:
-    """Verify private Vercel Blob content, extract worksheets, and stage workspace metadata."""
-    service = _get_workspace_service(request)
-    return service.upload_workbook_from_blob(
-        workspace_id=workspace_id,
-        slot=payload.slot,
-        blob_url=payload.blob_url,
-        filename=payload.original_filename,
-        expected_size=payload.size_bytes,
     )
 
 

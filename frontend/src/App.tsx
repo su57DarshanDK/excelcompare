@@ -8,7 +8,6 @@ import { useBackendHealth } from './hooks/useBackendHealth';
 import { useTheme } from './hooks/useTheme';
 import { SidebarLayout } from './layouts/SidebarLayout';
 import { CompareWorkspacePage } from './pages/CompareWorkspacePage';
-import { ComparisonHistoryPage } from './pages/ComparisonHistoryPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { PrintReportPage } from './pages/PrintReportPage';
 
@@ -46,7 +45,6 @@ export function AppRoutes() {
             path="compare"
             element={<CompareWorkspacePage healthState={healthState} />}
           />
-          <Route path="history" element={<ComparisonHistoryPage />} />
         </Route>
 
         <Route

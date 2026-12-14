@@ -315,26 +315,6 @@ class ResultMutationResponse(BaseModel):
     summary: ComparisonSummary
 
 
-class ComparisonHistoryItem(BaseModel):
-    """Concise SQLite history entry for one-way File A vs File B comparisons."""
-
-    comparison_id: str
-    workspace_id: Optional[str] = None
-    compared_at: datetime
-    file_a_filename: str
-    file_b_filename: str
-    total_file_a_records: int = Field(default=0, ge=0)
-    total_file_b_records: int = Field(default=0, ge=0)
-    found_in_both_count: int = Field(default=0, ge=0)
-    missing_records_count: int = Field(default=0, ge=0)
-
-
-class ComparisonHistoryResponse(BaseModel):
-    """List of saved comparison runs ordered newest first."""
-
-    items: List[ComparisonHistoryItem] = Field(default_factory=list)
-
-
 class ColumnMutationResponse(BaseModel):
     """Confirmation payload after deleting or restoring an entire column."""
 
@@ -344,3 +324,34 @@ class ColumnMutationResponse(BaseModel):
     column_name: str
     affected_records: int = Field(default=0, ge=0)
     columns: List[str] = Field(default_factory=list)
+
+
+class StatelessCompareResponse(BaseModel):
+    """Complete single-request stateless comparison result held temporarily in browser memory."""
+
+    status: Literal["completed", "needs_identifier_selection"]
+    comparison: Optional[ComparisonSummaryResponse] = None
+    identifier_column: Optional[str] = None
+    columns: List[str] = Field(default_factory=list)
+    missing_records: List[ComparisonRecord] = Field(default_factory=list)
+    message: str = ""
+    candidates: List[AutoCompareCandidate] = Field(default_factory=list)
+
+
+class StatelessExportRequest(BaseModel):
+    """Stateless export payload containing active browser-memory missing records & visible columns."""
+
+    comparison_id: str = Field(..., min_length=4, max_length=80)
+    workspace_id: str = Field(default="stateless", min_length=1, max_length=80)
+    baseline_filename: str = Field(default="File A")
+    target_filename: str = Field(default="File B")
+    identifier_column: str = Field(default="")
+    columns: List[str] = Field(default_factory=list)
+    deleted_columns: List[str] = Field(default_factory=list)
+    summary: ComparisonSummary
+    configuration: Dict[str, object] = Field(default_factory=dict)
+    field_rules: FieldComparisonRules = Field(default_factory=FieldComparisonRules)
+    diagnostics: Optional[ComparisonDiagnostics] = None
+    created_at: datetime
+    algorithm_version: str = Field(default="1.0.0")
+    records: List[ComparisonRecord] = Field(default_factory=list)

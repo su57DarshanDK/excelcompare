@@ -12,14 +12,12 @@ from app.main import create_app
 
 @pytest.fixture()
 def test_settings(tmp_path: Path) -> Settings:
-    """Create isolated Settings pointing to temporary SQLite and upload directories."""
-    db_file = tmp_path / "test_excelcompare.db"
+    """Create isolated Settings pointing to temporary local upload staging directory."""
     temp_dir = tmp_path / "uploads"
     return Settings(
         environment="test",
         debug=False,
         log_level="WARNING",
-        database_url=f"sqlite:///{db_file.as_posix()}",
         temp_upload_dir=str(temp_dir),
         max_upload_size_mb=5,
         cors_origins="http://localhost:5173,http://127.0.0.1:5173",

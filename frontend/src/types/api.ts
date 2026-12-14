@@ -1,18 +1,12 @@
-export interface DatabaseHealth {
-  status: 'connected' | 'error' | string;
-  engine: string;
-}
-
 export interface StorageHealth {
-  mode: 'vercel_blob' | 'local_temp' | 'unconfigured' | string;
-  configured?: boolean;
-  auth_mode?: 'read_write_token' | 'oidc' | 'local_temp' | 'unconfigured' | string;
-  direct_upload_enabled: boolean;
-  direct_upload_threshold_mb: number;
+  mode: 'local_temp' | string;
+  temporary_only?: boolean;
+  ttl_seconds?: number;
 }
 
 export interface UploadPolicySummary {
   max_upload_size_mb: number;
+  max_combined_upload_size_mb?: number;
   allowed_extensions: string[];
   source_files_immutable: boolean;
   auto_cleanup_enabled: boolean;
@@ -25,13 +19,8 @@ export interface HealthResponse {
   environment: string;
   phase: string;
   timestamp: string;
-  database: DatabaseHealth;
-  storage?: StorageHealth | null;
+  storage: StorageHealth;
   upload_policy: UploadPolicySummary;
-  postgres_configured?: boolean;
-  postgres_reachable?: boolean;
-  blob_configured?: boolean;
-  configuration_errors?: string[];
 }
 
 export interface ErrorDetail {
@@ -55,16 +44,6 @@ export interface ColumnMapping {
   target_column: string;
   is_identifier: boolean;
   compare_values: boolean;
-}
-
-export interface ComparisonJobSummary {
-  id: string;
-  title: string;
-  baseline_filename: string;
-  target_filename: string;
-  identifier_mode: IdentifierMode;
-  status: 'pending' | 'completed' | 'failed';
-  created_at: string;
 }
 
 export type WorkbookSlot = 'file_a' | 'file_b';
@@ -377,22 +356,6 @@ export interface ResultMutationResponse {
   summary: ComparisonSummary;
 }
 
-export interface ComparisonHistoryItem {
-  comparison_id: string;
-  workspace_id: string | null;
-  compared_at: string;
-  file_a_filename: string;
-  file_b_filename: string;
-  total_file_a_records: number;
-  total_file_b_records: number;
-  found_in_both_count: number;
-  missing_records_count: number;
-}
-
-export interface ComparisonHistoryResponse {
-  items: ComparisonHistoryItem[];
-}
-
 export interface ColumnMutationResponse {
   status: 'deleted' | 'restored';
   comparison_id: string;
@@ -400,4 +363,31 @@ export interface ColumnMutationResponse {
   column_name: string;
   affected_records: number;
   columns: string[];
+}
+
+export interface StatelessCompareResponse {
+  status: 'completed' | 'needs_identifier_selection';
+  comparison: ComparisonSummaryResponse | null;
+  identifier_column: string | null;
+  columns: string[];
+  missing_records: ComparisonRecord[];
+  message: string;
+  candidates: AutoCompareCandidate[];
+}
+
+export interface StatelessExportRequest {
+  comparison_id: string;
+  workspace_id?: string;
+  baseline_filename: string;
+  target_filename: string;
+  identifier_column: string;
+  columns: string[];
+  deleted_columns?: string[];
+  summary: ComparisonSummary;
+  configuration?: Record<string, unknown>;
+  field_rules?: FieldComparisonRules;
+  diagnostics?: ComparisonDiagnostics;
+  created_at: string;
+  algorithm_version?: string;
+  records: ComparisonRecord[];
 }

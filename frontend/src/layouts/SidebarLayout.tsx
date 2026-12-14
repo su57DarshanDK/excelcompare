@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   GitCompareArrows,
-  History,
   LayoutDashboard,
   Menu,
   Moon,
@@ -27,7 +26,6 @@ interface SidebarLayoutProps {
 const NAV_ITEMS = [
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/compare', label: 'Compare Files', icon: GitCompareArrows, end: false },
-  { to: '/history', label: 'Comparison History', icon: History, end: false },
 ];
 
 export function SidebarLayout({
@@ -42,9 +40,7 @@ export function SidebarLayout({
   const pageTitle =
     location.pathname === '/' || location.pathname === '/dashboard'
       ? 'Dashboard'
-      : location.pathname === '/history'
-        ? 'Comparison History'
-        : 'Compare Files';
+      : 'Compare Files';
 
   return (
     <div className="relative min-h-screen bg-[#F0EEE8] text-[#171B1D] dark:bg-[radial-gradient(ellipse_at_top_right,_#282F33_0%,_#1D2225_52%,_#171B1D_100%)] dark:text-[#F0EEE8]">
